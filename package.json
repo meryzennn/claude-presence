@@ -1,0 +1,13 @@
+{
+  "name": "claude-presence",
+  "version": "0.3.1",
+  "private": true,
+  "description": "Discord Rich Presence for Claude Desktop, packaged as a desktop extension.",
+  "main": "server/index.js",
+  "scripts": {
+    "test": "node test/run.js",
+    "validate": "npx @anthropic-ai/mcpb validate manifest.json",
+    "pack": "npx @anthropic-ai/mcpb pack . claude-presence.mcpb"
+  },
+  "engines": { "node": ">=18" }
+}

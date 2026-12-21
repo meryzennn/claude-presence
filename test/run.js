@@ -1,0 +1,274 @@
+'use strict';
+// Runs the real extension against a fake Discord. Usage: npm test
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { encode, OP, socketPaths } = require('../server/discord.js');
+const { prettyModel, prettyNumber, fit } = require('../server/card.js');
+const { imageFor } = require('../server/image.js');
+const { Transcripts, projectName } = require('../server/transcript.js');
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(what, fn, ms = 6000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { const v = fn(); if (v) return v; await sleep(20); }
+  throw new Error(`Never happened: ${what}`);
+}
+
+function fakeDiscord(dir, { reject } = {}) {
+  const pipe = process.platform === 'win32';
+  const seen = { handshakes: [], cards: [], open: 0 };
+  const sockets = new Set();
+  const server = net.createServer((sock) => {
+    sockets.add(sock); seen.open++;
+    let buf = Buffer.alloc(0);
+    sock.on('error', () => {});
+    sock.on('close', () => { sockets.delete(sock); seen.open--; });
+    sock.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 8 && buf.length >= 8 + buf.readInt32LE(4)) {
+        const op = buf.readInt32LE(0), len = buf.readInt32LE(4);
+        const msg = JSON.parse(buf.subarray(8, 8 + len)); buf = buf.subarray(8 + len);
+        if (op === OP.HANDSHAKE) {
+          seen.handshakes.push(msg);
+          if (reject) { sock.end(encode(OP.CLOSE, { code: 4000, message: 'Invalid Client ID' })); continue; }
+          // split in two on purpose, to exercise frame reassembly
+          const ready = encode(OP.FRAME, { cmd: 'DISPATCH', evt: 'READY', data: {} });
+          sock.write(ready.subarray(0, 5)); setTimeout(() => sock.write(ready.subarray(5)), 20);
+        } else if (op === OP.FRAME) {
+          seen.cards.push(msg.args.activity ?? null);
+          sock.write(encode(OP.FRAME, { cmd: 'SET_ACTIVITY', data: {}, evt: null, nonce: msg.nonce }));
+        }
+      }
+    });
+  });
+  server.listen(pipe ? '\\\\?\\pipe\\discord-ipc-0' : path.join(dir, 'discord-ipc-0'));
+  seen.last = () => seen.cards.at(-1);
+  seen.stop = () => new Promise((r) => { for (const s of sockets) s.destroy(); server.close(r); });
+  return seen;
+}
+
+const children = [];
+function extension(home, env = {}) {
+  const child = spawn(process.execPath, [path.join(__dirname, '../server/index.js')], {
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot || '', HOME: home, USERPROFILE: home, XDG_RUNTIME_DIR: home,
+      PRESENCE_CLIENT_ID: '123456789012345678', PRESENCE_SHOW_PROJECT: 'false', PRESENCE_SHOW_TOKENS: 'true',
+      PRESENCE_LARGE_IMAGE: '${user_config.large_image}', PRESENCE_CLAUDE_DIR: '${user_config.claude_dir}',
+      PRESENCE_TICK_MS: '60', PRESENCE_GAP_MS: '60', PRESENCE_RETRY_MS: '100', ...env,
+    },
+  });
+  children.push(child);
+  let out = '', id = 0; const replies = new Map();
+  child.stdout.on('data', (d) => {
+    out += d; let i;
+    while ((i = out.indexOf('\n')) >= 0) { const m = JSON.parse(out.slice(0, i)); out = out.slice(i + 1); replies.set(m.id, m); }
+  });
+  child.stderr.on('data', (d) => { if (/Error/.test(d)) process.stderr.write(d); });
+  child.call = async (method, params) => {
+    const n = ++id; child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
+    return until(`reply to ${method}`, () => replies.get(n));
+  };
+  child.tool = async (name, args) => (await child.call('tools/call', { name, arguments: args })).result;
+  child.quit = () => new Promise((r) => { child.on('exit', r); child.stdin.end(); });
+  return child;
+}
+
+const home = (name) => { const d = path.join(root, name); fs.mkdirSync(d, { recursive: true }); return d; };
+function transcript(h, cwd, name = 'session') {
+  const dir = path.join(h, '.claude/projects/-x'); fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.jsonl`);
+  return (...rows) => fs.appendFileSync(file, rows.map((r) => JSON.stringify({ timestamp: new Date().toISOString(), cwd, ...r })).join('\n') + '\n');
+}
+const TOOL = [{ type: 'tool_use', name: 'Bash', input: { command: 'SECRET' } }];
+const RESULT = { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'SECRET' }] } };
+const PROMPT = { type: 'user', message: { role: 'user', content: 'SECRET' } };
+const reply = (id, usage, extra = {}, model = 'claude-opus-4-1-20250805') =>
+  ({ type: 'assistant', uuid: Math.random().toString(), message: { id, model, usage, content: [{ type: 'text', text: 'SECRET' }], ...extra } });
+
+const tests = {
+  'text formatting': () => {
+    assert.equal(prettyModel('claude-opus-4-1-20250805'), 'Opus 4.1');
+    assert.equal(prettyModel('claude-sonnet-4-20250514'), 'Sonnet 4');
+    assert.equal(prettyModel('claude-3-5-sonnet-20241022'), 'Sonnet 3.5');
+    assert.equal(prettyModel('claude-opus-5-6'), 'Opus 5.6');
+    assert.equal(prettyModel('other-model'), 'other-model');
+    assert.deepEqual([950, 1500, 999_499, 999_600, 2_340_000].map(prettyNumber), ['950', '1.5k', '999k', '1M', '2.3M']);
+    assert.equal(fit('a'), '');
+    assert.ok(fit('😀'.repeat(200)).length <= 128);
+    assert.equal(fit('x'.repeat(300)).length, 128);
+  },
+  'project name': () => {
+    assert.equal(projectName('/home/a/toko'), 'toko');
+    assert.equal(projectName('D:\\coding\\toko'), 'toko');
+    assert.equal(projectName('/home/a/toko/.claude/worktrees/lucid-fox-1'), 'toko');
+    assert.equal(projectName(null), null);
+  },
+  'card image setting': () => {
+    const raw = 'https://raw.githubusercontent.com/me/repo/main/assets';
+    assert.equal(imageFor('chat', null), null);
+    assert.equal(imageFor('chat', 'logo'), 'logo');
+    assert.equal(imageFor('idle', 'https://x.dev/a/pic.gif?v=2'), 'https://x.dev/a/pic.gif?v=2');
+    assert.equal(imageFor('working', raw), `${raw}/working.gif`);
+    assert.equal(imageFor('idle', `${raw}/`), `${raw}/idle.gif`);
+    assert.equal(imageFor('chat', 'https://github.com/me/repo/tree/main/assets'), `${raw}/chat.gif`);
+    assert.equal(imageFor('chat', 'https://github.com/me/repo/blob/main/assets/chat.gif'), `${raw}/chat.gif`);
+    assert.equal(imageFor('chat', 'http://x.dev/pic.gif'), null);
+    assert.equal(imageFor('chat', 'https://x.dev/' + 'a'.repeat(300)), null);
+  },
+  'every status has a line and a picture': () => {
+    const { buildCard } = require('../server/card.js');
+    for (const status of ['chat', 'thinking', 'working', 'waiting', 'idle']) {
+      const session = status === 'chat' ? null : { status, model: 'claude-opus-5-6', tokens: 5, project: 'shop', startedAt: 1 };
+      const card = buildCard({ session, startedAt: 1, config: { title: 'T', showProject: true, showTokens: true, largeImage: 'https://x.dev/a' } });
+      assert.equal(card.assets.large_image, `https://x.dev/a/${status}.gif`);
+      assert.match(card.details, status === 'chat' ? /Claude Desktop/ : / in shop$/);
+      const gif = path.join(__dirname, '../assets', `${status}.gif`);
+      if (fs.existsSync(path.dirname(gif))) assert.ok(fs.existsSync(gif), gif);
+    }
+  },
+  'the timer counts work, not breaks': async () => {
+    const min = 60_000, now = Date.now();
+    const range = (from, to, step) => { const out = []; for (let a = from; a >= to; a -= step) out.push(a); return out; };
+    const minutesShown = async (name, ages) => {
+      const h = home(`timer-${name}`);
+      transcript(h, '/a/b')(...ages.map((a, i) => ({ ...reply(`m${i}`, { input_tokens: 1 }), timestamp: new Date(now - a * min).toISOString() })));
+      const s = await new Transcripts(path.join(h, '.claude')).active(now);
+      return Math.round((now - s.startedAt) / min);
+    };
+    const hour = range(60, 0, 3);
+    assert.equal(await minutesShown('steady', hour), 60);
+    assert.equal(await minutesShown('overnight', [...range(600, 560, 3), ...hour]), 60);
+    assert.equal(await minutesShown('sparse', [...range(600, 75, 25), ...hour]), 60);
+    assert.equal(await minutesShown('lunch', [...range(110, 80, 3), ...hour]), 90);
+    assert.equal(await minutesShown('reordered', [...range(60, 3, 3), ...range(600, 560, 3), 0]), 60);
+  },
+  'socket locations per OS': () => {
+    assert.equal(socketPaths({ platform: 'win32' })[0], '\\\\?\\pipe\\discord-ipc-0');
+    assert.ok(socketPaths({ platform: 'linux', env: {}, uid: 1000 }).includes('/run/user/1000/discord-ipc-0'));
+    assert.ok(socketPaths({ platform: 'darwin', env: {}, uid: 501, darwinTmp: () => '/var/folders/x/T/' }).includes('/var/folders/x/T/discord-ipc-0'));
+  },
+  'MCP protocol': async () => {
+    const x = extension(home('mcp'));
+    const init = await x.call('initialize', { protocolVersion: '2025-06-18' });
+    assert.equal(init.result.protocolVersion, '2025-06-18');
+    const names = (await x.call('tools/list')).result.tools.map((t) => t.name);
+    assert.deepEqual(names, require('../manifest.json').tools.map((t) => t.name));
+    assert.equal((await x.call('no/such')).error.code, -32601);
+    assert.equal((await x.call('constructor')).error.code, -32601);
+    assert.equal((await x.tool('presence_pause', { minutes: -1 })).isError, true);
+    await x.quit();
+  },
+  'chat, then a Code session, without leaking the project name': async () => {
+    const h = home('card'); const d = fakeDiscord(h); const x = extension(h);
+    await until('chat card', () => d.last()?.details === 'Using Claude Desktop');
+    assert.equal(d.handshakes[0].client_id, '123456789012345678');
+    assert.equal(d.last().assets, undefined);
+    assert.equal(d.last().name, 'Claude Desktop');
+    const add = transcript(h, '/home/a/secret-client');
+    add({ type: 'user', message: { role: 'user', content: 'SECRET' } },
+      reply('m1', { input_tokens: 1000, output_tokens: 1, cache_creation_input_tokens: 400, cache_read_input_tokens: 9_000_000 }),
+      reply('m1', { input_tokens: 1000, output_tokens: 100, cache_creation_input_tokens: 400, cache_read_input_tokens: 9_000_000 }));
+    await until('code card', () => d.last()?.state === 'Opus 4.1 · 1.5k tokens');
+    assert.equal(d.last().details, 'Thinking with Claude');
+    add(reply('m1', { input_tokens: 1000, output_tokens: 100, cache_creation_input_tokens: 400 }, { content: TOOL }));
+    await until('tool use', () => d.last()?.details === 'Coding with Claude');
+    add(reply('m2', { input_tokens: 500, output_tokens: 0 }, { stop_reason: 'end_turn' }));
+    await until('turn finished', () => d.last()?.details === 'Reviewing with Claude' && d.last().state === 'Opus 4.1 · 2k tokens');
+    assert.doesNotMatch(JSON.stringify(d.cards), /secret/i);
+    await x.quit(); await until('card cleared on exit', () => d.last() === null); await d.stop();
+  },
+  'project name and image when turned on': async () => {
+    const h = home('project'); const d = fakeDiscord(h);
+    transcript(h, '/home/a/toko')(reply('m', { input_tokens: 10 }, { content: TOOL }));
+    const x = extension(h, { PRESENCE_SHOW_PROJECT: 'true', PRESENCE_SHOW_TOKENS: 'false', PRESENCE_LARGE_IMAGE: 'logo', PRESENCE_TITLE: 'Other Title' });
+    await until('project name', () => d.last()?.details === 'Coding in toko');
+    assert.equal(d.last().state, 'Opus 4.1');
+    assert.equal(d.last().name, 'Other Title');
+    assert.deepEqual(d.last().assets, { large_image: 'logo' });
+    await x.quit(); await d.stop();
+  },
+  'the image follows the status': async () => {
+    const h = home('image'); const d = fakeDiscord(h); const x = extension(h, { PRESENCE_LARGE_IMAGE: 'https://x.dev/gifs' });
+    const shows = (name) => until(name, () => d.last()?.assets?.large_image === `https://x.dev/gifs/${name}.gif`);
+    await shows('chat');
+    const add = transcript(h, '/a/b');
+    const says = (line) => assert.equal(d.last().details, line);
+    add(PROMPT); await shows('thinking'); says('Thinking with Claude');
+    add(reply('m1', { input_tokens: 10 }, { content: TOOL })); await shows('working'); says('Coding with Claude');
+    add(RESULT); await sleep(250); assert.match(d.last().assets.large_image, /working/); // still the same turn
+    add(reply('m2', { input_tokens: 10 }, { stop_reason: 'end_turn' })); await shows('waiting'); says('Reviewing with Claude');
+    add(PROMPT); await shows('thinking'); // a new prompt doesn't inherit "working"
+    add({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }); await shows('waiting');
+    const old = transcript(h, '/a/b', 'older'); const ago = new Date(Date.now() - 180_000).toISOString();
+    old({ ...reply('m3', { input_tokens: 10 }, { stop_reason: 'end_turn' }), timestamp: ago }); await shows('idle'); says('Taking a break');
+    await x.quit(); await d.stop();
+  },
+  'an old session is not active': async () => {
+    const h = home('old'); const d = fakeDiscord(h);
+    transcript(h, '/a/b')(reply('m', { input_tokens: 10 }));
+    const old = new Date(Date.now() - 3600_000);
+    fs.utimesSync(path.join(h, '.claude/projects/-x/session.jsonl'), old, old);
+    const x = extension(h);
+    await until('chat card', () => d.last()); await sleep(300);
+    assert.equal(d.last().details, 'Using Claude Desktop');
+    await x.quit(); await d.stop();
+  },
+  'hide, show, custom text': async () => {
+    const h = home('tool'); const d = fakeDiscord(h); const x = extension(h);
+    await until('card', () => d.last());
+    await x.tool('presence_pause', {}); await until('hidden', () => d.last() === null);
+    assert.equal(JSON.parse((await x.tool('presence_status')).content[0].text).paused, true);
+    await x.tool('presence_resume', {}); await until('shown', () => d.last());
+    await x.tool('presence_set_text', { text: 'Tweaking shaders' }); await until('text', () => d.last()?.details === 'Tweaking shaders');
+    await x.tool('presence_set_text', { text: '' }); await until('automatic', () => d.last()?.details === 'Using Claude Desktop');
+    await x.quit(); await d.stop();
+  },
+  'two processes share one card and the second takes over': async () => {
+    const h = home('two'); const d = fakeDiscord(h); const a = extension(h);
+    await until('card', () => d.last()); const b = extension(h); await b.call('ping'); await sleep(400);
+    assert.equal(d.open, 1);
+    await b.tool('presence_pause', {}); await until('second process can hide it', () => d.last() === null);
+    await b.tool('presence_resume', {}); await until('shown', () => d.last());
+    await a.quit(); await until('second process takes over', () => d.handshakes.length === 2 && d.open === 1 && d.last());
+    await b.quit(); await d.stop();
+  },
+  'the chat timer starts over after the computer sleeps': async () => {
+    if (process.platform === 'win32') return; // no way to suspend a process there
+    const h = home('sleep'); const d = fakeDiscord(h); const x = extension(h, { PRESENCE_SLEEP_MS: '600' });
+    const before = await until('card', () => d.last()?.timestamps.start);
+    x.kill('SIGSTOP'); await sleep(1000); x.kill('SIGCONT');
+    await until('a later start', () => d.last().timestamps.start >= before + 900);
+    await x.quit(); await d.stop();
+  },
+  'Discord opens late and restarts': async () => {
+    const h = home('late'); const x = extension(h); await sleep(300);
+    assert.match(JSON.parse((await x.tool('presence_status')).content[0].text).error, /Can't find the Discord/);
+    let d = fakeDiscord(h); await until('connected', () => d.last()); await d.stop();
+    d = fakeDiscord(h); await until('reconnected', () => d.last()); await x.quit(); await d.stop();
+  },
+  'a wrong Application ID is explained': async () => {
+    const h = home('id'); const d = fakeDiscord(h, { reject: true }); const x = extension(h);
+    let s; await until('error', () => { s = null; try { s = JSON.parse(fs.readFileSync(path.join(h, '.claude-presence/active.json'))).error; } catch {} return /Invalid Client ID/.test(s || ''); });
+    await x.quit(); await d.stop();
+    const y = extension(home('id2'), { PRESENCE_CLIENT_ID: 'abc' }); await sleep(300);
+    assert.match(JSON.parse((await y.tool('presence_status')).content[0].text).error, /Application ID is not valid/);
+    await y.quit();
+  },
+};
+
+(async () => {
+  let failed = 0;
+  for (const [name, fn] of Object.entries(tests)) {
+    try { await fn(); console.log(`ok    ${name}`); }
+    catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
+  }
+  for (const c of children) c.kill();
+  fs.rmSync(root, { recursive: true, force: true });
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+})();

@@ -1,0 +1,137 @@
+<div align="center">
+
+# claude-presence
+
+**Show what you're doing in Claude Desktop on your Discord profile.**
+
+<img src="assets/working.gif" width="120" alt="Working"> <img src="assets/thinking.gif" width="120" alt="Thinking"> <img src="assets/waiting.gif" width="120" alt="Waiting"> <img src="assets/idle.gif" width="120" alt="Idle"> <img src="assets/chat.gif" width="120" alt="Chat">
+
+<sub><b>working</b> · <b>thinking</b> · <b>waiting</b> · <b>idle</b> · <b>chat</b></sub>
+
+</div>
+
+A one-click desktop extension (`.mcpb`) for Claude Desktop. No npm install, no hooks, no background service, no telemetry.
+
+> Unofficial. Not affiliated with Anthropic or Discord.
+
+## Install
+
+You need Claude Desktop and the Discord **desktop** app. The browser version of Discord can't show this card.
+
+1. Download `claude-presence.mcpb` from [Releases](../../releases/latest).
+2. Double-click it, or drag it into the Claude Desktop window, and choose **Install**.
+3. Open Discord. The card appears within about 15 seconds.
+
+If double-clicking doesn't work, open the Extensions page in Claude Desktop's settings, then **Advanced settings** > **Install Extension…** and pick the file.
+
+## What the card shows
+
+| Status | When | First line | Image |
+|---|---|---|---|
+| Working | Claude Code is using tools | Coding with Claude | `working.gif` |
+| Thinking | Claude Code is thinking or writing | Thinking with Claude | `thinking.gif` |
+| Waiting | Claude Code has replied and it's your turn | Reviewing with Claude | `waiting.gif` |
+| Idle | Nothing for 2 minutes after a reply | Taking a break | `idle.gif` |
+| Chat | No Claude Code activity for 5 minutes | Using Claude Desktop | `chat.gif` |
+
+During a Claude Code session, the second line shows the model and token count, for example `Opus 5.6 · 42k tokens`.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| Card title | `Claude Desktop` | The top line of the card |
+| Card image | empty | A link to one image, or to a folder with one GIF per status |
+| Show project name | off | Shows your project's folder name, as in `Coding in my-app` |
+| Show token count | on | Shows the tokens used by the active session |
+| Discord Application ID | filled in | Change it to use your own Discord application |
+| `.claude` folder | your home folder | Set it if Claude Code keeps its files elsewhere, for example in WSL |
+
+### Turn on the animated images
+
+Paste this into **Card image**:
+
+```text
+https://github.com/meryzennn/claude-presence/tree/main/assets
+```
+
+To use your own art, put `chat.gif`, `thinking.gif`, `working.gif`, `waiting.gif` and `idle.gif` in any public https folder and paste that link instead. Images uploaded to the Discord Developer Portal can't be animated, which is why the card uses links.
+
+## Control it from chat
+
+Ask Claude in your own words:
+
+- "Hide my Discord card for an hour"
+- "Show my Discord card again"
+- "Set my Discord card to: fixing the login bug"
+- "Check presence status"
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Claude Desktop] -- starts --> B[claude-presence]
+    C["Claude Code transcripts<br>~/.claude/projects"] -- "model, tokens, status" --> B
+    B -- "local connection" --> D[Discord desktop app]
+    E[Public GIF link] -- "loaded by Discord" --> D
+```
+
+1. **Claude Desktop starts the extension** as a local MCP server and stops it when the app quits. That's why there's no service to manage.
+2. **Every 5 seconds it looks for an active Claude Code session.** Claude Code writes each session to a transcript file on your computer. The extension reads only the lines added since the last check.
+3. **It works out the status from the last line:** a tool call means working, a finished reply means waiting, and anything else means thinking.
+4. **It sends the card to Discord** over the local connection the Discord app provides. It updates at most once every 15 seconds, because Discord limits how often a card can change.
+
+**The timer** counts time worked in a session. Breaks longer than 5 minutes aren't counted, and a break longer than 30 minutes starts it over. In regular chats it counts from when Claude Desktop started, or from when your computer last woke up.
+
+**Tokens** are input, output and cache writes. Cache reads aren't counted.
+
+## Privacy
+
+- The card is public to anyone who can see your Discord activity. The project name is off by default.
+- From transcripts, only the model, token counts, times, status and folder name are used. Your prompts, Claude's replies and your code are never stored or sent.
+- The extension makes no network requests. It talks only to the Discord app on your computer, and Discord loads the image from the link you set.
+- Your hide and custom text choices are saved in `~/.claude-presence`. Delete that folder after uninstalling to remove everything.
+
+## Limits
+
+- Extensions can't see the model or content of regular chats, so that card shows only a timer. The timer keeps running while Claude Desktop is minimized to the tray.
+- Claude Code sessions in a terminal or IDE show up too, but only while Claude Desktop is open.
+- Permission prompts aren't written to the transcript, so the card keeps its last status while one is open.
+
+## Troubleshooting
+
+Ask Claude to **"check presence status"** first. It reports the connection, the current status and any error.
+
+| Problem | Try this |
+|---|---|
+| No card at all | Check that the Discord desktop app is running and that activity sharing is on in Discord's privacy settings |
+| "Can't find the Discord desktop app" | Open Discord and wait 15 seconds |
+| Card shows, but the image is missing or broken | Open the image link in a private browser window. If you can't see it there, Discord can't either |
+| An old image keeps showing | Discord caches images by link. Rename the folder and update **Card image** |
+| Claude Code runs in WSL and never shows up | Set the **.claude folder** setting to the folder inside WSL |
+
+## Develop
+
+```sh
+git clone https://github.com/meryzennn/claude-presence.git
+cd claude-presence
+npm test       # runs the extension against a fake Discord
+npm run pack   # builds claude-presence.mcpb
+```
+
+| File | Job |
+|---|---|
+| `server/card.js` | What the card says. Start here to change the wording |
+| `server/image.js` | Picks the image for the current status |
+| `server/transcript.js` | Reads the model, tokens, timer and status from transcripts |
+| `server/discord.js` | Talks to Discord over local IPC |
+| `server/mcp.js` | The MCP protocol over stdio |
+| `server/store.js` | Shared state, so only one copy controls the card |
+| `server/index.js` | Settings, main loop and tools |
+| `assets/make_gifs.py` | Draws the animations and icon (`pip install numpy pillow`) |
+
+Publishing a fork? Create an application in the [Discord Developer Portal](https://discord.com/developers/applications) and put its ID in `manifest.json`.
+
+## License
+
+[MIT](LICENSE)
