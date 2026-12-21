@@ -18,7 +18,7 @@ A one-click desktop extension (`.mcpb`) for Claude Desktop. No npm install, no h
 
 You need Claude Desktop and the Discord **desktop** app. The browser version of Discord can't show this card.
 
-1. Download `claude-presence.mcpb` from [Releases](../../releases/latest).
+1. [Download `claude-presence.mcpb`](https://github.com/meryzennn/claude-presence/raw/main/dist/claude-presence.mcpb).
 2. Double-click it, or drag it into the Claude Desktop window, and choose **Install**.
 3. Open Discord. The card appears within about 15 seconds.
 
@@ -116,7 +116,7 @@ Ask Claude to **"check presence status"** first. It reports the connection, the 
 git clone https://github.com/meryzennn/claude-presence.git
 cd claude-presence
 npm test       # runs the extension against a fake Discord
-npm run pack   # builds claude-presence.mcpb
+npm run pack   # builds dist/claude-presence.mcpb
 ```
 
 | File | Job |

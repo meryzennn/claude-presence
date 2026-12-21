@@ -1,5 +1,6 @@
 test/
 assets/
+dist/
 README.md
 .gitignore
 *.zip

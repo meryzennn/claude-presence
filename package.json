@@ -7,7 +7,7 @@
   "scripts": {
     "test": "node test/run.js",
     "validate": "npx @anthropic-ai/mcpb validate manifest.json",
-    "pack": "npx @anthropic-ai/mcpb pack . claude-presence.mcpb"
+    "pack": "npx @anthropic-ai/mcpb pack . dist/claude-presence.mcpb"
   },
   "engines": { "node": ">=18" }
 }
