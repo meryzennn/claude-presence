@@ -41,21 +41,15 @@ During a Claude Code session, the second line shows the model and token count, f
 | Setting | Default | What it does |
 |---|---|---|
 | Card title | `Claude Desktop` | The top line of the card |
-| Card image | empty | A link to one image, or to a folder with one GIF per status |
+| Card image | this repo's `assets` folder | A link to one image, or to a folder with one GIF per status |
 | Show project name | off | Shows your project's folder name, as in `Coding in my-app` |
 | Show token count | on | Shows the tokens used by the active session |
 | Discord Application ID | filled in | Change it to use your own Discord application |
 | `.claude` folder | your home folder | Set it if Claude Code keeps its files elsewhere, for example in WSL |
 
-### Turn on the animated images
+### Use your own images
 
-Paste this into **Card image**:
-
-```text
-https://github.com/meryzennn/claude-presence/tree/main/assets
-```
-
-To use your own art, put `chat.gif`, `thinking.gif`, `working.gif`, `waiting.gif` and `idle.gif` in any public https folder and paste that link instead. Images uploaded to the Discord Developer Portal can't be animated, which is why the card uses links.
+The animated cat is on by default. To use your own art, put `chat.gif`, `thinking.gif`, `working.gif`, `waiting.gif` and `idle.gif` in any public https folder and paste that link into **Card image**. For one image in every status, paste a link to that image. Images uploaded to the Discord Developer Portal can't be animated, which is why the card uses links.
 
 ## Control it from chat
 
@@ -130,7 +124,7 @@ npm run pack   # builds dist/claude-presence.mcpb
 | `server/index.js` | Settings, main loop and tools |
 | `assets/make_gifs.py` | Draws the animations and icon (`pip install numpy pillow`) |
 
-Publishing a fork? Create an application in the [Discord Developer Portal](https://discord.com/developers/applications) and put its ID in `manifest.json`.
+Publishing a fork? Create an application in the [Discord Developer Portal](https://discord.com/developers/applications) and put its ID in `manifest.json`. Change the default `large_image` link there too, so your fork uses its own images.
 
 ## License
 

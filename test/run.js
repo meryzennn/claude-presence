@@ -147,6 +147,10 @@ const tests = {
     assert.equal(await minutesShown('lunch', [...range(110, 80, 3), ...hour]), 90);
     assert.equal(await minutesShown('reordered', [...range(60, 3, 3), ...range(600, 560, 3), 0]), 60);
   },
+  'the default card image points at the assets folder': () => {
+    const link = require('../manifest.json').user_config.large_image.default;
+    assert.equal(imageFor('idle', link), 'https://raw.githubusercontent.com/meryzennn/claude-presence/main/assets/idle.gif');
+  },
   'socket locations per OS': () => {
     assert.equal(socketPaths({ platform: 'win32' })[0], '\\\\?\\pipe\\discord-ipc-0');
     assert.ok(socketPaths({ platform: 'linux', env: {}, uid: 1000 }).includes('/run/user/1000/discord-ipc-0'));
