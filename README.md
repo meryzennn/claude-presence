@@ -34,7 +34,7 @@ If double-clicking doesn't work, open the Extensions page in Claude Desktop's se
 | Idle | Nothing for 2 minutes after a reply | Taking a break | `idle.gif` |
 | Chat | No Claude Code activity for 5 minutes | Using Claude Desktop | `chat.gif` |
 
-During a Claude Code session, the second line shows the model and token count, for example `Opus 5.6 · 42k tokens`.
+During a Claude Code session, the second line shows the model, effort level and token count, for example `Opus 5.6 · high effort · 42k tokens`. Models without effort levels leave that part out.
 
 ## Settings
 
@@ -43,6 +43,7 @@ During a Claude Code session, the second line shows the model and token count, f
 | Card title | `Claude Desktop` | The top line of the card |
 | Card image | this repo's `assets` folder | A link to one image, or to a folder with one GIF per status |
 | Show project name | off | Shows your project's folder name, as in `Coding in my-app` |
+| Show effort level | on | Shows the session's reasoning effort, such as `high effort` |
 | Show token count | on | Shows the tokens used by the active session |
 | Discord Application ID | filled in | Change it to use your own Discord application |
 | `.claude` folder | found automatically | Set it only if you moved the folder somewhere unusual |
@@ -65,7 +66,7 @@ Ask Claude in your own words:
 ```mermaid
 flowchart LR
     A[Claude Desktop] -- starts --> B[claude-presence]
-    C["Claude Code transcripts<br>~/.claude/projects"] -- "model, tokens, status" --> B
+    C["Claude Code transcripts<br>~/.claude/projects"] -- "model, effort, tokens, status" --> B
     B -- "local connection" --> D[Discord desktop app]
     E[Public GIF link] -- "loaded by Discord" --> D
 ```
@@ -93,7 +94,7 @@ If you use Claude Code in Windows and WSL at the same time, the card follows whi
 ## Privacy
 
 - The card is public to anyone who can see your Discord activity. The project name is off by default.
-- From transcripts, only the model, token counts, times, status and folder name are used. Your prompts, Claude's replies and your code are never stored or sent.
+- From transcripts, only the model, effort level, token counts, times, status and folder name are used. Your prompts, Claude's replies and your code are never stored or sent.
 - The extension makes no network requests. It talks only to the Discord app on your computer, and Discord loads the image from the link you set.
 - Your hide and custom text choices are saved in `~/.claude-presence`. Delete that folder after uninstalling to remove everything.
 
@@ -129,7 +130,7 @@ npm run pack   # builds dist/claude-presence.mcpb
 | `server/card.js` | What the card says. Start here to change the wording |
 | `server/image.js` | Picks the image for the current status |
 | `server/locate.js` | Finds the `.claude` folders on Windows, WSL, macOS and Linux |
-| `server/transcript.js` | Reads the model, tokens, timer and status from transcripts |
+| `server/transcript.js` | Reads the model, effort, tokens, timer and status from transcripts |
 | `server/discord.js` | Talks to Discord over local IPC |
 | `server/mcp.js` | The MCP protocol over stdio |
 | `server/store.js` | Shared state, so only one copy controls the card |

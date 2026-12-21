@@ -175,6 +175,20 @@ const tests = {
     installed = false; calls.length = 0;
     assert.equal((await make().list(0)).length, 1); assert.deepEqual(calls, ['reg.exe']);
   },
+  'shows the effort level of the session': async () => {
+    const { buildCard } = require('../server/card.js');
+    const h = home('effort'); const add = transcript(path.join(h), '/a/b'); const t = new Transcripts(new Locations({ chosen: h }));
+    const line = async (config = {}) => buildCard({ session: await t.active(), startedAt: 1, config: { showEffort: true, showTokens: true, ...config } }).state;
+    const usage = { input_tokens: 500 };
+    add({ ...reply('m1', usage, {}, 'claude-opus-5-6'), effort: 'high' });
+    assert.equal(await line(), 'Opus 5.6 · high effort · 500 tokens');
+    assert.equal(await line({ showEffort: false }), 'Opus 5.6 · 500 tokens');
+    add(reply('m2', usage, { effort: 'xhigh' }, 'claude-opus-5-6')); assert.match(await line(), /xhigh effort/); // changed mid-session
+    add({ ...reply('m3', usage, {}, 'claude-opus-5-6'), effort: { level: 'max' } }); assert.match(await line(), /max effort/);
+    add({ ...reply('m4', usage, {}, 'claude-haiku-4-5'), effort: 'low', isSidechain: true }); assert.match(await line(), /Opus 5.6 · max effort/); // a subagent's doesn't count
+    add(reply('m5', usage, {}, 'claude-haiku-4-5')); assert.equal(await line(), 'Haiku 4.5 · 2.5k tokens');
+    add({ ...reply('m6', usage, {}, 'claude-haiku-4-5'), effort: 'not a level!' }); assert.doesNotMatch(await line(), /effort/);
+  },
   'the timer counts work, not breaks': async () => {
     const min = 60_000, now = Date.now();
     const range = (from, to, step) => { const out = []; for (let a = from; a >= to; a -= step) out.push(a); return out; };
