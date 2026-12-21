@@ -1,5 +1,5 @@
 'use strict';
-// Reads the active Claude Code session from ~/.claude/projects/<project>/<session>.jsonl.
+// Reads the active Claude Code session from <.claude folder>/projects/<project>/<session>.jsonl.
 // Keeps only the model, tokens, times and working folder, never prompts or replies.
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -12,34 +12,39 @@ const TOOL_MS = 45_000;              // keep saying "working" between tool calls
 const CHUNK = 1024 * 1024;
 
 class Transcripts {
-  constructor(claudeDir) {
-    this.root = path.join(claudeDir, 'projects');
+  constructor(locations) {
+    this.locations = locations;
     this.current = null;
   }
 
   // The most recently written session, or null when none is active.
   async active(now = Date.now()) {
-    const newest = await this.#newest();
+    const places = await this.locations.list(now);
+    const newest = await this.#newest(places);
     if (!newest || now - newest.mtimeMs > ACTIVE_MS) { this.current = null; return null; }
     if (this.current?.file !== newest.file || newest.size < this.current.offset) {
       this.current = freshSession(newest.file);
     }
+    this.locations.showing(newest.label, now);
     await readNew(this.current);
-    return this.current.lastAt ? summary(this.current, now) : null;
+    return this.current.lastAt ? { ...summary(this.current, now), source: newest.label } : null;
   }
 
-  async #newest() {
+  async #newest(places) {
     let best = null;
-    for (const dir of await list(this.root)) {
-      if (!dir.isDirectory()) continue;
-      const folder = path.join(this.root, dir.name);
-      for (const f of await list(folder)) {
-        if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
-        const file = path.join(folder, f.name);
-        try {
-          const st = await fs.stat(file);
-          if (!best || st.mtimeMs > best.mtimeMs) best = { file, mtimeMs: st.mtimeMs, size: st.size };
-        } catch { /* deleted in the meantime */ }
+    for (const { label, dir: claudeDir } of places) {
+      const root = path.join(claudeDir, 'projects');
+      for (const dir of await list(root)) {
+        if (!dir.isDirectory()) continue;
+        const folder = path.join(root, dir.name);
+        for (const f of await list(folder)) {
+          if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+          const file = path.join(folder, f.name);
+          try {
+            const st = await fs.stat(file);
+            if (!best || st.mtimeMs > best.mtimeMs) best = { label, file, mtimeMs: st.mtimeMs, size: st.size };
+          } catch { /* deleted in the meantime */ }
+        }
       }
     }
     return best;
@@ -49,7 +54,7 @@ class Transcripts {
 const list = (dir) => fs.readdir(dir, { withFileTypes: true }).catch(() => []);
 
 function freshSession(file) {
-  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, cwd: null, activeMs: 0, lastAt: 0, phase: 'thinking', toolAt: 0 };
+  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, activeMs: 0, lastAt: 0, phase: 'thinking', toolAt: 0 };
 }
 
 // Reads only what was added since the last read.
@@ -88,7 +93,10 @@ function addLine(s, line) {
 
   const m = r.message;
   if (r.type !== 'assistant' || !m) return;
-  if (m.model && m.model !== '<synthetic>' && !r.isSidechain) s.model = m.model;
+  if (m.model && m.model !== '<synthetic>' && !r.isSidechain) {
+    s.model = m.model;
+    s.effort = effortLevel(r) || effortLevel(m); // missing on models without effort levels
+  }
   if (m.usage) {
     // One reply can span several lines that repeat its usage, so count each
     // message.id once, at its highest figure.
@@ -120,10 +128,15 @@ function status(s, now) {
   return s.phase === 'thinking' && s.toolAt && now - s.toolAt < TOOL_MS ? 'working' : s.phase;
 }
 
+function effortLevel({ effort }) {
+  const level = effort?.level ?? effort;
+  return typeof level === 'string' && /^[a-z]{2,12}$/.test(level) ? level : null;
+}
+
 function summary(s, now) {
   let tokens = 0;
   for (const n of s.usage.values()) tokens += n;
-  return { model: s.model, tokens, project: projectName(s.cwd), startedAt: s.lastAt - s.activeMs, status: status(s, now) };
+  return { model: s.model, effort: s.effort, tokens, project: projectName(s.cwd), startedAt: s.lastAt - s.activeMs, status: status(s, now) };
 }
 
 // The Code tab can work in <repo>/.claude/worktrees/<random name>; use the repo's name.

@@ -45,7 +45,7 @@ During a Claude Code session, the second line shows the model and token count, f
 | Show project name | off | Shows your project's folder name, as in `Coding in my-app` |
 | Show token count | on | Shows the tokens used by the active session |
 | Discord Application ID | filled in | Change it to use your own Discord application |
-| `.claude` folder | your home folder | Set it if Claude Code keeps its files elsewhere, for example in WSL |
+| `.claude` folder | found automatically | Set it only if you moved the folder somewhere unusual |
 
 ### Use your own images
 
@@ -75,6 +75,17 @@ flowchart LR
 3. **It works out the status from the last line:** a tool call means working, a finished reply means waiting, and anything else means thinking.
 4. **It sends the card to Discord** over the local connection the Discord app provides. It updates at most once every 15 seconds, because Discord limits how often a card can change.
 
+**Finding your sessions** is automatic:
+
+| System | Where it looks |
+|---|---|
+| Windows | `%USERPROFILE%\.claude` |
+| WSL | `.claude` in each Linux home folder, for every distro that's running |
+| macOS and Linux | `~/.claude` |
+| Any | `CLAUDE_CONFIG_DIR`, if Claude Desktop can see it |
+
+If you use Claude Code in Windows and WSL at the same time, the card follows whichever was active last. New WSL sessions can take up to a minute to show up. The extension checks only distros that are already running and never starts one.
+
 **The timer** counts time worked in a session. Breaks longer than 5 minutes aren't counted, and a break longer than 30 minutes starts it over. In regular chats it counts from when Claude Desktop started, or from when your computer last woke up.
 
 **Tokens** are input, output and cache writes. Cache reads aren't counted.
@@ -102,7 +113,7 @@ Ask Claude to **"check presence status"** first. It reports the connection, the 
 | "Can't find the Discord desktop app" | Open Discord and wait 15 seconds |
 | Card shows, but the image is missing or broken | Open the image link in a private browser window. If you can't see it there, Discord can't either |
 | An old image keeps showing | Discord caches images by link. Rename the folder and update **Card image** |
-| Claude Code runs in WSL and never shows up | Set the **.claude folder** setting to the folder inside WSL |
+| A Claude Code session never shows up | Ask for the presence status and look at `sessionFoundIn`. If it's empty while Claude Code is busy, set the **.claude folder** setting yourself. In WSL that's `\\wsl.localhost\<distro>\home\<user>\.claude` |
 
 ## Develop
 
@@ -117,6 +128,7 @@ npm run pack   # builds dist/claude-presence.mcpb
 |---|---|
 | `server/card.js` | What the card says. Start here to change the wording |
 | `server/image.js` | Picks the image for the current status |
+| `server/locate.js` | Finds the `.claude` folders on Windows, WSL, macOS and Linux |
 | `server/transcript.js` | Reads the model, tokens, timer and status from transcripts |
 | `server/discord.js` | Talks to Discord over local IPC |
 | `server/mcp.js` | The MCP protocol over stdio |

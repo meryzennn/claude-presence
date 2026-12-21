@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "claude-presence",
   "display_name": "Claude Presence",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Show your Claude Desktop activity on your Discord profile.",
-  "long_description": "A Discord Rich Presence card for Claude Desktop. In regular chats the card shows how long the app has been open. While a Claude Code session is active it shows the model and token count, read from transcripts on this computer. No telemetry: the card is only sent to the Discord app on the same computer.",
+  "long_description": "A Discord Rich Presence card for Claude Desktop. In regular chats the card shows how long the app has been open. While a Claude Code session is active it shows the model, effort level and token count, read from transcripts on this computer. No telemetry: the card is only sent to the Discord app on the same computer.",
   "author": { "name": "0x5zen" },
   "icon": "icon.png",
   "server": {
@@ -17,6 +17,7 @@
         "PRESENCE_CLIENT_ID": "${user_config.client_id}",
         "PRESENCE_TITLE": "${user_config.title}",
         "PRESENCE_SHOW_PROJECT": "${user_config.show_project}",
+        "PRESENCE_SHOW_EFFORT": "${user_config.show_effort}",
         "PRESENCE_SHOW_TOKENS": "${user_config.show_tokens}",
         "PRESENCE_LARGE_IMAGE": "${user_config.large_image}",
         "PRESENCE_CLAUDE_DIR": "${user_config.claude_dir}"
@@ -49,6 +50,12 @@
       "description": "Other people on Discord will see the folder name of your active Claude Code session.",
       "default": false
     },
+    "show_effort": {
+      "type": "boolean",
+      "title": "Show effort level",
+      "description": "The reasoning effort of the active Claude Code session, for example \"high effort\".",
+      "default": true
+    },
     "show_tokens": {
       "type": "boolean",
       "title": "Show token count",
@@ -64,8 +71,8 @@
     },
     "claude_dir": {
       "type": "directory",
-      "title": ".claude folder (optional)",
-      "description": "Set this only if your .claude folder isn't in your home folder, for example when Claude Code runs in WSL.",
+      "title": ".claude folder (found automatically)",
+      "description": "Leave this empty. Windows, macOS, Linux and WSL are all detected. Set it only if you moved your .claude folder somewhere else.",
       "required": false
     }
   },

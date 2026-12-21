@@ -45,6 +45,7 @@ function codeCard(session, config) {
   const [inProject, plain] = SESSION_LINES[session.status];
   const info = [];
   if (session.model) info.push(prettyModel(session.model));
+  if (config.showEffort && session.effort) info.push(`${session.effort} effort`);
   if (config.showTokens && session.tokens) info.push(`${prettyNumber(session.tokens)} tokens`);
   return {
     details: config.showProject && session.project

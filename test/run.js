@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const { encode, OP, socketPaths } = require('../server/discord.js');
 const { prettyModel, prettyNumber, fit } = require('../server/card.js');
 const { imageFor } = require('../server/image.js');
+const { Locations } = require('../server/locate.js');
 const { Transcripts, projectName } = require('../server/transcript.js');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-'));
@@ -131,13 +132,56 @@ const tests = {
       if (fs.existsSync(path.dirname(gif))) assert.ok(fs.existsSync(gif), gif);
     }
   },
+  'finds .claude on every system': async () => {
+    const at = async (options) => (await new Locations({ env: {}, run: async () => { throw new Error('should not run anything'); }, ...options }).list(0)).map((p) => p.dir);
+    assert.deepEqual(await at({ platform: 'darwin', home: '/Users/a' }), [path.join('/Users/a', '.claude')]);
+    assert.deepEqual(await at({ platform: 'linux', home: '/home/a' }), [path.join('/home/a', '.claude')]);
+    assert.deepEqual(await at({ platform: 'linux', home: '/home/a', env: { CLAUDE_CONFIG_DIR: '/x' } }), ['/x', path.join('/home/a', '.claude')]);
+    // A folder chosen by hand wins, whichever level of it was picked.
+    const h = home('chosen'); fs.mkdirSync(path.join(h, '.claude/projects'), { recursive: true });
+    for (const pick of [h, path.join(h, '.claude'), path.join(h, '.claude/projects')]) {
+      assert.deepEqual(await at({ platform: 'win32', chosen: pick }), [path.join(h, '.claude')]);
+    }
+  },
+  'finds Claude Code inside WSL without starting it': async () => {
+    const win = home('win'), linux = home('linux'); const calls = [];
+    let installed = true, running = 'Ubuntu\r\ndocker-desktop\r\n';
+    const run = async (file, args) => {
+      calls.push(path.win32.basename(file));
+      if (file.endsWith('reg.exe')) return installed ? '\r\nHKEY_CURRENT_USER\\Lxss\\{1}\r\n    DistributionName    REG_SZ    Ubuntu\r\n\r\nHKEY_CURRENT_USER\\Lxss\\{2}\r\n    DistributionName    REG_SZ    Arch\r\n    DistributionName    REG_SZ    docker-desktop\r\n' : '';
+      assert.deepEqual(args, ['--list', '--running', '--quiet']);
+      return running;
+    };
+    const opened = [];
+    const wslRoots = (distro) => { opened.push(distro); return [path.join(root, 'missing'), linux]; };
+    const make = () => new Locations({ platform: 'win32', home: win, env: {}, run, wslRoots });
+    const add = transcript(path.join(linux, 'home/tegar'), '/home/tegar/shop');
+    add(reply('m1', { input_tokens: 10 }, { content: TOOL }));
+
+    const now = Date.now(); const t = new Transcripts(make());
+    const s = await t.active(now);
+    assert.equal(s.source, 'wsl:Ubuntu'); assert.equal(s.project, 'shop'); assert.equal(s.status, 'working');
+    assert.deepEqual(opened, ['Ubuntu']); // Arch is stopped, so it's left alone
+    // It stays on the card between checks without running the tools again.
+    calls.length = 0;
+    assert.equal((await t.active(now + 5000)).source, 'wsl:Ubuntu'); assert.deepEqual(calls, []);
+    // A newer Windows session takes over.
+    await sleep(20); transcript(win, 'C:\\code\\api')(reply('m2', { input_tokens: 10 }));
+    assert.equal((await t.active(now + 10_000)).project, 'api');
+
+    // Nothing running, or no WSL at all: only the Windows folder, and wsl.exe isn't touched without WSL.
+    running = 'There are no running distributions.'; opened.length = 0;
+    assert.equal((await make().list(0)).length, 1); assert.deepEqual(opened, []);
+    installed = false; calls.length = 0;
+    assert.equal((await make().list(0)).length, 1); assert.deepEqual(calls, ['reg.exe']);
+  },
   'the timer counts work, not breaks': async () => {
     const min = 60_000, now = Date.now();
     const range = (from, to, step) => { const out = []; for (let a = from; a >= to; a -= step) out.push(a); return out; };
     const minutesShown = async (name, ages) => {
       const h = home(`timer-${name}`);
       transcript(h, '/a/b')(...ages.map((a, i) => ({ ...reply(`m${i}`, { input_tokens: 1 }), timestamp: new Date(now - a * min).toISOString() })));
-      const s = await new Transcripts(path.join(h, '.claude')).active(now);
+      const s = await new Transcripts(new Locations({ chosen: h })).active(now);
       return Math.round((now - s.startedAt) / min);
     };
     const hour = range(60, 0, 3);

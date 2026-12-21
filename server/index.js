@@ -1,8 +1,7 @@
 'use strict';
-const os = require('node:os');
-const path = require('node:path');
 const { version } = require('../package.json');
 const { Discord } = require('./discord.js');
+const { Locations } = require('./locate.js');
 const { Transcripts } = require('./transcript.js');
 const { buildCard } = require('./card.js');
 const { serve } = require('./mcp.js');
@@ -20,9 +19,10 @@ const config = {
   clientId: env('PRESENCE_CLIENT_ID'),
   title: env('PRESENCE_TITLE') || 'Claude Desktop',
   showProject: env('PRESENCE_SHOW_PROJECT') === 'true',
+  showEffort: env('PRESENCE_SHOW_EFFORT') !== 'false',
   showTokens: env('PRESENCE_SHOW_TOKENS') !== 'false',
   largeImage: env('PRESENCE_LARGE_IMAGE'),
-  claudeDir: env('PRESENCE_CLAUDE_DIR') || env('CLAUDE_CONFIG_DIR') || path.join(os.homedir(), '.claude'),
+  claudeDir: env('PRESENCE_CLAUDE_DIR'), // null = find it
 };
 
 const TICK_MS = Number(env('PRESENCE_TICK_MS')) || 5_000;
@@ -32,7 +32,7 @@ const RETRY_MS = Number(env('PRESENCE_RETRY_MS')) || 15_000;
 const validId = /^\d{15,22}$/.test(config.clientId || '');
 const idError = 'The Application ID is not valid. It should be numbers only, from the General Information page of the Discord Developer Portal.';
 const discord = new Discord(config.clientId, { log });
-const transcripts = new Transcripts(config.claudeDir);
+const transcripts = new Transcripts(new Locations({ chosen: config.claudeDir }));
 const SLEEP_MS = Number(env('PRESENCE_SLEEP_MS')) || 10 * 60_000;
 let startedAt = Date.now();
 
@@ -41,11 +41,13 @@ let sentAt = 0;
 let retryAt = 0;
 let stopping = false;
 let status = null;
+let source = null;
 
 async function tick() {
   const mine = store.claim({
     connected: discord.ready,
     status,
+    source,
     error: validId ? discord.error : idError,
     card: discord.ready && shown ? JSON.parse(shown) : null,
   });
@@ -66,6 +68,7 @@ async function tick() {
   const { paused, text } = store.prefs();
   const session = paused ? null : await transcripts.active();
   status = paused ? null : session?.status || 'chat';
+  source = session?.source || null;
   const card = paused ? null : buildCard({ session, startedAt, customText: text, config });
   const next = JSON.stringify(card);
   if (next === shown || (shown === undefined && !card)) return;
@@ -118,6 +121,7 @@ serve({
           customText: p.text,
           error: s?.error || null,
           status: s?.status || null,
+          sessionFoundIn: s?.source || null,
           timerMinutes: start ? Math.round((Date.now() - start) / 60_000) : null,
           card: s?.card || null,
         }, null, 2);
