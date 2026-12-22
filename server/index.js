@@ -2,7 +2,7 @@
 const { version } = require('../package.json');
 const { Discord } = require('./discord.js');
 const { Locations } = require('./locate.js');
-const { Transcripts, NEW_STRETCH_MS } = require('./transcript.js');
+const { Transcripts } = require('./transcript.js');
 const { buildCard } = require('./card.js');
 const { githubUrl } = require('./github.js');
 const { serve } = require('./mcp.js');
@@ -36,7 +36,7 @@ const RETRY_MS = Number(env('PRESENCE_RETRY_MS')) || 15_000;
 const validId = /^\d{15,22}$/.test(config.clientId || '');
 const idError = 'The Application ID is not valid. It should be numbers only, from the General Information page of the Discord Developer Portal.';
 const discord = new Discord(config.clientId, { log });
-const transcripts = new Transcripts(new Locations({ chosen: config.claudeDir }));
+const transcripts = new Transcripts(new Locations({ chosen: config.claudeDir }), store.playtime);
 const SLEEP_MS = Number(env('PRESENCE_SLEEP_MS')) || 10 * 60_000;
 let startedAt = Date.now();
 
@@ -74,19 +74,11 @@ async function tick() {
   status = paused ? null : session?.status || 'chat';
   source = session?.source || null;
   if (session && config.showGithub) session.github = await githubUrl(session.folder);
-  const card = paused ? null : buildCard({ session, startedAt: chatStart(), customText: text, config });
+  const card = paused ? null : buildCard({ session, startedAt, playtime: transcripts.playtime?.total, customText: text, config });
   const next = JSON.stringify(card);
   if (next === shown || (shown === undefined && !card)) return;
   if (card && Date.now() - sentAt < GAP_MS) return;           // hiding the card never waits
   if (discord.setActivity(card)) { shown = next; sentAt = Date.now(); }
-}
-
-// In a regular chat the timer carries on from your last session, unless that
-// was a long break ago.
-function chatStart(now = Date.now()) {
-  const { work } = transcripts;
-  if (!work) return startedAt;
-  return now - work.endedAt <= NEW_STRETCH_MS ? Math.min(work.startedAt, startedAt) : Math.max(work.endedAt, startedAt);
 }
 
 async function loop() {
@@ -171,6 +163,13 @@ serve({
       inputSchema: { type: 'object', properties: {} },
       annotations: { title: 'Show presence', readOnlyHint: false, destructiveHint: false },
       run: () => { store.setPrefs({ pausedUntil: 0 }); return 'The card is visible again.'; },
+    },
+    {
+      name: 'presence_reset_timer',
+      description: 'Start the playtime on the Discord card over from zero. Use only when the user asks for it. This cannot be undone.',
+      inputSchema: { type: 'object', properties: {} },
+      annotations: { title: 'Reset playtime', readOnlyHint: false, destructiveHint: true },
+      run: () => { store.playtime.save({ total: 0, until: Date.now() }); return 'The playtime starts over from zero.'; },
     },
   ],
 });

@@ -190,10 +190,10 @@ const tests = {
     for (let m = 60; m >= 0; m -= 3) current({ ...reply(`c${m}`, { input_tokens: 1 }, { content: TOOL }), timestamp: ago(m) });
     await sleep(20); old({ type: 'last-prompt', timestamp: undefined }); // the old file changes last
     const s = await t.active(now);
-    assert.equal(s.project, 'today'); assert.equal(Math.round((now - s.startedAt) / 60_000), 60); assert.equal(s.tokens, 21);
+    assert.equal(s.project, 'today'); assert.equal(Math.round((now - s.startedAt) / 60_000), 120); // an hour last night and one today assert.equal(s.tokens, 21);
     old({ ...PROMPT, timestamp: new Date(now + 1000).toISOString() }); // continuing it for real does bring it back
     const back = await t.active(now + 1000);
-    assert.equal(back.project, 'last-night'); assert.equal(back.startedAt, now - 60 * 60_000); // the timer carries on
+    assert.equal(back.project, 'last-night'); assert.equal(back.startedAt, now - 120 * 60_000); // the timer carries on
   },
   'one timer across sessions': async () => {
     const min = 60_000; const base = Date.now(); let n = 0;
@@ -217,9 +217,9 @@ const tests = {
     work('blender', 162, 170); assert.deepEqual(await see(t, 170), ['blender', 170]);
     // Side by side counts once, and so does a short break.
     work('clipping', 170, 200); work('blender', 172, 200); assert.equal((await see(t, 200))[1], 200);
-    work('clipping', 210, 220); assert.equal((await see(t, 220))[1], 210); // 10 minutes away
-    // A long break starts it over.
-    work('blender', 260, 270); assert.deepEqual(await see(t, 270), ['blender', 10]); assert.deepEqual(await see(make(), 270), ['blender', 10]);
+    work('clipping', 210, 220); assert.equal((await see(t, 220))[1], 220);
+    // A long break isn't counted, but nothing is lost.
+    work('blender', 260, 270); assert.deepEqual(await see(t, 270), ['blender', 230]); assert.deepEqual(await see(make(), 270), ['blender', 230]);
 
     // A command left running in one session covers the time before the other one starts.
     ({ say, work, make, see } = setup('covered')); t = make(); work('blender', 0, 10);
@@ -249,16 +249,47 @@ const tests = {
     put('blender', { type: 'user', message: { content: '<task-notification>\n<task-id>zzz9zzz9z</task-id>\n<status>completed</status>\n</task-notification>' } }, works()); assert.match(await line(), /in clipping/); // not something you typed
     put('blender', done()); put('clipping', done()); assert.equal(await line(), 'Reviewing in clipping');
   },
-  'the timer carries on in a regular chat': async () => {
-    const min = 60_000; const now = Date.now();
-    const chatMinutes = async (name, ended) => {
-      const h = home(`carry-${name}`); const add = transcript(h, '/a/b'); const d = fakeDiscord(h);
-      for (let m = ended + 60; m >= ended; m -= 3) add({ ...reply(`m${m}`, { input_tokens: 1 }, { stop_reason: 'end_turn' }), timestamp: new Date(now - m * min).toISOString() });
-      const x = extension(h); await until('chat card', () => d.last()?.details === 'Using Claude Desktop');
-      const shown = Math.max(0, Math.round((now - d.last().timestamps.start) / min)); await x.quit(); await d.stop(); return shown;
+  'the playtime survives sleep, restarts and deleted transcripts': async () => {
+    const { memory } = require('../server/playtime.js');
+    const min = 60_000; const hour = 60 * min; const base = Date.now(); let n = 0;
+    const h = home('intact'); const dir = path.join(h, '.claude/projects/-x'); const saved = memory();
+    const make = () => new Transcripts(new Locations({ chosen: h }), saved);
+    const work = (session, from, to) => {
+      const add = transcript(h, `/a/${session}`, session);
+      for (let at = from; at <= to; at += 5 * min) add({ ...reply(`i${n++}`, { input_tokens: 1 }, { stop_reason: 'end_turn' }), timestamp: new Date(base + at).toISOString() });
+      fs.utimesSync(path.join(dir, `${session}.jsonl`), new Date(base + to), new Date(base + to));
     };
-    assert.equal(await chatMinutes('recent', 10), 70);
-    assert.equal(await chatMinutes('earlier', 45), 0);
+    const minutesAt = async (t, at) => { const s = await t.active(base + at); return s && Math.round((base + at - s.startedAt) / min); };
+
+    // Eight hours of work, seven and a half hours of sleep, then answering Claude.
+    let t = make(); assert.equal(await minutesAt(t, 0), null);
+    work('one', 0, 8 * hour); assert.equal(await minutesAt(t, 8 * hour), 480);
+    for (const m of [10, 29, 31, 200, 449]) { assert.equal(await minutesAt(t, 8 * hour + m * min), null); assert.equal(t.playtime.total, 480 * min); } // asleep
+    work('one', 15.5 * hour, 15.5 * hour); assert.equal(await minutesAt(t, 15.5 * hour), 480);
+    work('one', 15.5 * hour + 5 * min, 16.5 * hour); assert.equal(await minutesAt(t, 16.5 * hour), 540);
+    assert.equal(await minutesAt(make(), 16.5 * hour), 540); // restarting changes nothing
+
+    // Days later, with Claude Desktop closed in between and the old transcript cleaned up.
+    await t.active(base + 20 * hour); fs.rmSync(path.join(dir, 'one.jsonl'));
+    work('two', 100 * hour, 102 * hour); work('three', 101 * hour, 102 * hour);
+    t = make(); assert.equal(await minutesAt(t, 102 * hour), 660);
+    assert.equal(t.sessions.size, 2);
+
+    // The first count goes back a day, not through every transcript ever written.
+    const first = new Transcripts(new Locations({ chosen: h })); work('ancient', 40 * hour, 60 * hour);
+    assert.equal(await minutesAt(first, 102 * hour), 120);
+  },
+  'a regular chat shows the playtime, and it can be reset': async () => {
+    const min = 60_000; const now = Date.now(); const h = home('chat-time'); const add = transcript(h, '/a/b'); const d = fakeDiscord(h);
+    for (let m = 555; m >= 60; m -= 5) add({ ...reply(`m${m}`, { input_tokens: 1 }, { stop_reason: 'end_turn' }), timestamp: new Date(now - m * min).toISOString() });
+    let x = extension(h); await until('playtime', () => d.last()?.state === 'Playtime 8h 15m');
+    assert.equal(d.last().timestamps, undefined);
+    await x.quit(); const seen = d.cards.length; x = extension(h); await until('the same after a restart', () => d.cards.slice(seen).some((c) => c?.state === 'Playtime 8h 15m'));
+    add({ ...reply('back', { input_tokens: 1 }, { content: TOOL }) });
+    const card = await until('ticking again', () => d.last()?.timestamps && d.last()); assert.equal(Math.round((Date.now() - card.timestamps.start) / min), 495);
+    await x.tool('presence_reset_timer'); await until('zero', () => Date.now() - d.last().timestamps.start < 5000);
+    const start = d.last().timestamps.start; await sleep(400); assert.equal(d.last().timestamps.start, start); // steady, not sent again and again
+    await x.quit(); await d.stop();
   },
   'a background command keeps the session on the card': async () => {
     const { buildCard } = require('../server/card.js');
@@ -380,7 +411,7 @@ const tests = {
     add(reply('m5', usage, {}, 'claude-haiku-4-5')); assert.equal(await line(), 'Haiku 4.5 · 2.5k tokens');
     add({ ...reply('m6', usage, {}, 'claude-haiku-4-5'), effort: 'not a level!' }); assert.doesNotMatch(await line(), /effort/);
   },
-  'the timer counts work, not breaks': async () => {
+  'long breaks are left out of the timer': async () => {
     const min = 60_000, now = Date.now();
     const range = (from, to, step) => { const out = []; for (let a = from; a >= to; a -= step) out.push(a); return out; };
     const minutesShown = async (name, ages) => {
@@ -391,9 +422,9 @@ const tests = {
     };
     const hour = range(60, 0, 3);
     assert.equal(await minutesShown('steady', hour), 60);
-    assert.equal(await minutesShown('overnight', [...range(600, 560, 3), ...hour]), 60);
-    assert.equal(await minutesShown('sparse', [...range(600, 75, 25), ...hour]), 60);
-    assert.equal(await minutesShown('lunch', [...range(110, 80, 3), ...hour]), 90);
+    assert.equal(await minutesShown('overnight', [...range(600, 561, 3), ...hour]), 99);
+    assert.equal(await minutesShown('sparse', [...range(600, 75, 25), ...hour]), 600);
+    assert.equal(await minutesShown('lunch', [...range(110, 80, 3), ...hour]), 110);
     assert.equal(await minutesShown('reordered', [...range(60, 3, 3), ...range(600, 560, 3), 0]), 60);
   },
   'the default image links point at files in this repo': () => {

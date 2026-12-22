@@ -8,6 +8,7 @@ const path = require('node:path');
 const DIR = process.env.PRESENCE_DATA_DIR || path.join(os.homedir(), '.claude-presence');
 const LOCK = path.join(DIR, 'active.json');
 const PREFS = path.join(DIR, 'prefs.json');
+const PLAYTIME = path.join(DIR, 'playtime.json');
 const STALE_MS = 30_000;
 
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
@@ -45,4 +46,17 @@ function prefs(now = Date.now()) {
 }
 const setPrefs = (patch) => write(PREFS, { ...(read(PREFS) || {}), ...patch });
 
-module.exports = { claim, release, prefs, setPrefs, status: () => read(LOCK) };
+// The playtime can't be worked out again once old transcripts are gone, so it's
+// written to a second file first. A crash halfway then leaves the old one intact.
+const playtime = {
+  load: () => {
+    const p = read(PLAYTIME);
+    return Number.isFinite(p?.total) && Number.isFinite(p?.until) ? p : null;
+  },
+  save: (value) => {
+    write(`${PLAYTIME}.new`, value);
+    fs.renameSync(`${PLAYTIME}.new`, PLAYTIME);
+  },
+};
+
+module.exports = { claim, release, prefs, setPrefs, playtime, status: () => read(LOCK) };

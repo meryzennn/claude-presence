@@ -32,9 +32,9 @@ const ACTIVITY_LINES = {
 // Hover text of the small icon
 const STATUS_LABELS = { chat: 'Chatting', thinking: 'Thinking', working: 'Working', waiting: 'Your turn', idle: 'Idle' };
 
-function buildCard({ session, startedAt, customText, config }) {
+function buildCard({ session, startedAt, playtime = 0, customText, config }) {
   const status = session ? session.status : 'chat';
-  const card = session ? codeCard(session, config) : chatCard(startedAt);
+  const card = session ? codeCard(session, config) : chatCard(startedAt, playtime);
 
   card.name = config.title;
   if (customText) card.details = customText;
@@ -55,7 +55,9 @@ function buildCard({ session, startedAt, customText, config }) {
 }
 
 // Regular chat: Claude Desktop doesn't tell extensions the model or the content.
-function chatCard(startedAt) {
+// Discord can't show a paused timer, so the playtime is written out until you're back.
+function chatCard(startedAt, playtime) {
+  if (playtime >= 60_000) return { details: 'Using Claude Desktop', state: `Playtime ${prettyTime(playtime)}` };
   return {
     details: 'Using Claude Desktop',
     timestamps: { start: startedAt },
@@ -98,6 +100,12 @@ function prettyNumber(n) {
   if (n < 1000) return String(n);
   if (n < 999_500) return `${trim(n / 1000)}k`;
   return `${trim(n / 1_000_000)}M`;
+}
+
+function prettyTime(ms) {
+  const minutes = Math.floor(ms / 60_000);
+  const [h, m] = [Math.floor(minutes / 60), minutes % 60];
+  return [h && `${h}h`, m && `${m}m`].filter(Boolean).join(' ');
 }
 
 const trim = (n) => (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10).toString();

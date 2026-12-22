@@ -4,10 +4,9 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { localPath } = require('./github.js');
+const { countUp, memory, LONG_BREAK_MS, FIRST_LOOK_MS } = require('./playtime.js');
 
 const ACTIVE_MS = 5 * 60_000;        // a session counts as over this long after its last message
-const BREAK_MS = 5 * 60_000;         // a break longer than this doesn't count towards the timer
-const NEW_STRETCH_MS = 30 * 60_000;  // a break this long restarts the timer
 const IDLE_MS = 2 * 60_000;          // waiting this long after a reply turns into idle
 const TOOL_MS = 45_000;              // keep saying "working" between tool calls this close together
 const LONG_TOOL_MS = 15 * 60_000;    // a tool that hasn't answered keeps the session active this long
@@ -16,10 +15,11 @@ const MAX_TASK_MS = 12 * 3600_000;   // longest finished background task that co
 const CHUNK = 1024 * 1024;
 
 class Transcripts {
-  constructor(locations) {
+  constructor(locations, saved = memory()) {
     this.locations = locations;
+    this.saved = saved;
     this.sessions = new Map(); // file -> what we've read of it so far
-    this.work = null;          // the timer: { startedAt, endedAt, from }
+    this.playtime = null;      // { total, endedAt, startedAt }
   }
 
   // The session to show, or null when none is active. The card stays with the
@@ -36,33 +36,42 @@ class Transcripts {
       const s = this.sessions.get(file);
       if (s && (await isActive(s, now))) active.push({ label, s, status: status(s, now) });
     }
-    await this.#updateWork(files, new Set(active.filter((a) => a.status === 'working').map((a) => a.s)), now);
+    await this.#updatePlaytime(files, new Set(active.filter((a) => a.status === 'working').map((a) => a.s)), now);
     this.locations.watch(active.map((a) => a.label), now);
     if (!active.length) return null;
     const running = active.filter((a) => a.status === 'working' || a.status === 'thinking');
     const [best] = (running.length ? running : active).sort((a, b) => b.s.promptAt - a.s.promptAt || b.s.lastAt - a.s.lastAt);
-    return { ...summary(best.s, now), startedAt: this.work.startedAt, running: running.length, source: best.label, folder: { cwd: best.s.cwd, file: best.s.file } };
+    return { ...summary(best.s, now), startedAt: this.playtime.startedAt, running: running.length, source: best.label, folder: { cwd: best.s.cwd, file: best.s.file } };
   }
 
-  // One timer for all sessions, so moving between them never restarts it.
-  // Older files are read only as far back as the current stretch of work goes.
-  async #updateWork(files, busy, now) {
-    let work = workedTime([...this.sessions.values()], busy, now);
-    while (work) {
-      const older = files.filter((f) => !this.sessions.has(f.file) && f.mtimeMs >= work.from - NEW_STRETCH_MS);
-      if (!older.length) break;
-      for (const f of older) await this.#read(f);
-      work = workedTime([...this.sessions.values()], busy, now);
+  // Adds the work in these files to the saved playtime.
+  async #updatePlaytime(files, busy, now) {
+    let saved = this.saved.load();
+    if (!saved) this.#save(saved = { total: 0, until: now - FIRST_LOOK_MS });
+    for (const f of files) if (!this.sessions.has(f.file) && f.mtimeMs >= saved.until) await this.#read(f);
+
+    const periods = [];
+    for (const s of this.sessions.values()) {
+      s.periods.forEach(([start, end], i) => periods.push([start, busy.has(s) && i === s.periods.length - 1 ? now : end]));
     }
-    if (!work) return;
-    this.work = work;
-    const kept = new Set(files.filter((f) => f.mtimeMs >= work.from - NEW_STRETCH_MS || now - f.mtimeMs <= LONG_TASK_MS).map((f) => f.file));
-    for (const [file, s] of this.sessions) if (!kept.has(file) && !s.background.size) this.sessions.delete(file);
+    this.playtime = countUp(periods, saved, now);
+    // Once a long break starts, everything before it is final.
+    const { total, endedAt } = this.playtime;
+    if (!busy.size && endedAt > saved.until && now - endedAt > LONG_BREAK_MS) this.#save(saved = { total, until: endedAt });
+    for (const [file, s] of this.sessions) {
+      if (s.mtimeMs < saved.until && now - s.mtimeMs > LONG_TASK_MS && !s.background.size) this.sessions.delete(file);
+    }
   }
 
-  async #read({ file, size }) {
+  // If the file is locked for a moment, the card carries on and the next look saves it.
+  #save(value) {
+    try { this.saved.save(value); } catch { /* next time */ }
+  }
+
+  async #read({ file, size, mtimeMs }) {
     let s = this.sessions.get(file);
     if (!s || size < s.offset) s = freshSession(file);
+    s.mtimeMs = mtimeMs;
     this.sessions.set(file, s);
     if (size > s.offset) await readNew(s).catch(() => this.sessions.delete(file)); // deleted in the meantime
   }
@@ -86,27 +95,6 @@ class Transcripts {
     }
     return files;
   }
-}
-
-// Adds up the latest stretch of work across sessions, going back until a long
-// break. Sessions that ran side by side count once.
-function workedTime(sessions, busy, now) {
-  const periods = [];
-  for (const s of sessions) {
-    s.periods.forEach(([start, end], i) => periods.push([start, busy.has(s) && i === s.periods.length - 1 ? Math.max(end, now) : end]));
-  }
-  if (!periods.length) return null;
-  periods.sort((a, b) => b[1] - a[1]);
-  const endedAt = periods[0][1];
-  let from = endedAt;
-  let total = 0;
-  for (const [start, end] of periods) {
-    const gap = from - end;
-    if (gap > NEW_STRETCH_MS) break;
-    if (gap > 0 && gap <= BREAK_MS) total += gap;
-    if (start < from) { total += Math.min(end, from) - start; from = start; }
-  }
-  return { startedAt: endedAt - total, endedAt, from };
 }
 
 const list = (dir) => fs.readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -174,12 +162,11 @@ function addLine(s, line) {
   }
 }
 
-// Keeps the periods of work in a session. A break starts a new period.
+// Keeps the periods of work in a session. A long break starts a new period.
 function addTime(s, at, taskMs) {
   if (!(at > s.lastAt)) return;
   const gap = at - s.lastAt;
-  const busy = s.phase === 'working' || s.background.size > 0;
-  if (gap <= BREAK_MS || (busy && gap <= LONG_TASK_MS) || gap <= taskMs) s.periods.at(-1)[1] = at;
+  if (gap <= LONG_BREAK_MS || gap <= taskMs) s.periods.at(-1)[1] = at;
   else s.periods.push([at, at]); // also the very first line, where lastAt is 0
   s.lastAt = at;
 }
@@ -290,4 +277,4 @@ function projectName(cwd) {
   return (i > 0 ? parts[i - 1] : parts.at(-1)) || null;
 }
 
-module.exports = { Transcripts, projectName, NEW_STRETCH_MS };
+module.exports = { Transcripts, projectName };
