@@ -29,6 +29,12 @@ const ACTIVITY_LINES = {
   agent: ['Running subagents in', 'Running subagents with Claude'],
 };
 
+// Shown for a moment after a push or commit
+const SHIPPED_LINES = {
+  push: ['Just shipped', 'Just shipped with Claude'],
+  commit: ['Just committed to', 'Just committed with Claude'],
+};
+
 // Hover text of the small icon
 const STATUS_LABELS = { chat: 'Chatting', thinking: 'Thinking', working: 'Working', waiting: 'Your turn', idle: 'Idle' };
 
@@ -62,10 +68,12 @@ function chatCard() {
 
 // A Claude Code session is active (Code tab, terminal or IDE).
 function codeCard(session, config) {
-  const [inProject, plain] = (session.status === 'working' && config.showActivity && ACTIVITY_LINES[session.activity]) || SESSION_LINES[session.status];
+  const [inProject, plain] = (config.showShipped && SHIPPED_LINES[session.shipped])
+    || (config.showActivity && session.status === 'working' && ACTIVITY_LINES[session.activity])
+    || SESSION_LINES[session.status];
   const info = [];
   if (session.model) info.push(prettyModel(session.model));
-  if (config.showEffort && session.effort) info.push(`${session.effort} effort`);
+  if (config.showEffort && session.effort) info.push(session.effort);
   if (config.showTokens && session.tokens) info.push(`${prettyNumber(session.tokens)} tokens`);
   const line = config.showProject && session.project ? `${inProject} ${session.project}` : plain;
   return {

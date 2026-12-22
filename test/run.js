@@ -10,6 +10,8 @@ const { encode, OP, socketPaths } = require('../server/discord.js');
 const { prettyModel, prettyNumber, fit } = require('../server/card.js');
 const { imageFor } = require('../server/image.js');
 const { githubUrl, localPath, originUrl } = require('../server/github.js');
+const { parseHidden, isHidden } = require('../server/hidden.js');
+const { gitCommand, worked } = require('../server/shipped.js');
 const { Locations } = require('../server/locate.js');
 const { Transcripts, projectName } = require('../server/transcript.js');
 
@@ -320,19 +322,60 @@ const tests = {
     assert.deepEqual(d.last().buttons, [{ label: 'View on GitHub', url: 'https://github.com/me/shop' }]);
     await x.quit(); await d.stop();
   },
+  'hidden projects never show their name or link': async () => {
+    const hides = (setting, ...places) => isHidden(parseHidden(setting), ...places);
+    assert.ok(hides('transit-00', 'D:\\coding\\transit-00')); assert.ok(hides('shop, Transit-00 ,', '/home/a/transit-00/src/deep'));
+    assert.ok(hides('client-*', '/work/client-acme')); assert.ok(hides('transit-00', '/work/game', 'https://github.com/me/transit-00'));
+    for (const setting of ['', ' , ', 'transit', 'transit-0', 'a.b', 'transit-001']) assert.ok(!hides(setting, '/x/transit-00', null), setting);
+    assert.ok(!hides('a.b', '/x/axb')); assert.ok(hides('a.b', '/x/a.b')); assert.ok(hides('c++ (old)', '/x/c++ (old)'));
+
+    const h = home('hidden'); const d = fakeDiscord(h); const repo = path.join(h, 'transit-00'); fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.git/config'), '[remote "origin"]\n\turl = https://github.com/me/transit-00.git\n');
+    const secret = transcript(h, repo, 'secret'); const open = transcript(h, path.join(h, 'shop'), 'open');
+    secret(PROMPT, reply('m', { input_tokens: 10 }, { content: TOOL }));
+    const x = extension(h, { PRESENCE_SHOW_PROJECT: 'true', PRESENCE_SHOW_GITHUB: 'true', PRESENCE_HIDDEN_PROJECTS: 'transit-00' });
+    await until('hidden project', () => d.last()?.details === 'Running commands with Claude'); assert.equal(d.last().buttons, undefined);
+    await sleep(20); open(PROMPT); await until('other project', () => d.last()?.details === 'Thinking in shop (1 of 2)');
+    assert.doesNotMatch(JSON.stringify(d.cards), /transit/); await x.quit(); await d.stop();
+  },
+  'says when you ship': async () => {
+    const found = {
+      'git push': 'push', 'git push -u origin main 2>&1 | tail -2': 'push', 'npm test && git push': 'push', 'cd /a; git -C "/my repo" push origin main': 'push',
+      'git add -A && git commit -m "x" && git push': 'push', 'GIT_EDITOR=true git -c user.name=a commit --amend': 'commit', 'git commit -m "git push later; git push"': 'commit',
+      "git commit -F - <<'EOF'\nfix\ngit push is broken\nEOF": 'commit', '(cd x && git push)': 'push',
+      'git status': null, 'echo "git push"': null, 'git push --dry-run': null, 'git push origin --delete old': null, 'git log --grep push': null, 'legit push': null, 'git stash push': null, 'git pushed': null,
+    };
+    for (const [command, kind] of Object.entries(found)) assert.equal(gitCommand(command), kind, command);
+    assert.equal(gitCommand(undefined), null);
+    assert.ok(worked({ content: 'To https://github.com/me/shop\n   a..b  main -> main' })); assert.ok(worked({ content: '' })); assert.ok(worked({ content: [{ type: 'text', text: '[main abc] fix error: handling' }] }));
+    for (const content of [' ! [rejected]  main -> main (fetch first)\nerror: failed to push', 'fatal: no remote', 'Everything up-to-date', 'nothing to commit, working tree clean', 'Command running in background with ID: b1']) assert.ok(!worked({ content }), content);
+    assert.ok(!worked({ is_error: true, content: '' }));
+
+    const { buildCard } = require('../server/card.js');
+    const h = home('ship'); const add = transcript(h, '/a/shop'); const t = new Transcripts(new Locations({ chosen: h })); const now = Date.now(); let n = 0;
+    const line = async (seconds, config = {}) => buildCard({ session: await t.active(now + seconds * 1000), startedAt: 1, config: { showActivity: true, showProject: true, showShipped: true, ...config } }).details;
+    const run = (command, seconds, result) => { const id = `t${n++}`; const timestamp = new Date(now + seconds * 1000).toISOString();
+      add({ ...reply(id, { input_tokens: 1 }, { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] }), timestamp }, { type: 'user', timestamp, message: { content: [{ type: 'tool_result', tool_use_id: id, ...result }] } }); };
+    run('git commit -m "SECRET"', 0, { content: '[main 1] SECRET' });
+    assert.equal(await line(10), 'Just committed to shop'); assert.equal(await line(10, { showProject: false }), 'Just committed with Claude'); assert.equal(await line(61), 'Thinking in shop');
+    run('git push', 70, { content: '! [rejected]' }); assert.equal(await line(71), 'Running commands in shop');
+    run('git push', 80, { content: 'main -> main' }); run('git commit -m x', 90, { content: '[main 2] x' });
+    assert.equal(await line(100), 'Just shipped shop'); assert.equal(await line(255), 'Just shipped shop'); assert.equal(await line(265), 'Thinking in shop');
+    assert.equal(await line(100, { showShipped: false }), 'Running commands in shop');
+  },
   'shows the effort level of the session': async () => {
     const { buildCard } = require('../server/card.js');
     const h = home('effort'); const add = transcript(path.join(h), '/a/b'); const t = new Transcripts(new Locations({ chosen: h }));
     const line = async (config = {}) => buildCard({ session: await t.active(), startedAt: 1, config: { showEffort: true, showTokens: true, ...config } }).state;
     const usage = { input_tokens: 500 };
     add({ ...reply('m1', usage, {}, 'claude-opus-5-6'), effort: 'high' });
-    assert.equal(await line(), 'Opus 5.6 · high effort · 500 tokens');
+    assert.equal(await line(), 'Opus 5.6 · high · 500 tokens');
     assert.equal(await line({ showEffort: false }), 'Opus 5.6 · 500 tokens');
-    add(reply('m2', usage, { effort: 'xhigh' }, 'claude-opus-5-6')); assert.match(await line(), /xhigh effort/); // changed mid-session
-    add({ ...reply('m3', usage, {}, 'claude-opus-5-6'), effort: { level: 'max' } }); assert.match(await line(), /max effort/);
-    add({ ...reply('m4', usage, {}, 'claude-haiku-4-5'), effort: 'low', isSidechain: true }); assert.match(await line(), /Opus 5.6 · max effort/); // a subagent's doesn't count
+    add(reply('m2', usage, { effort: 'xhigh' }, 'claude-opus-5-6')); assert.match(await line(), /· xhigh ·/); // changed mid-session
+    add({ ...reply('m3', usage, {}, 'claude-opus-5-6'), effort: { level: 'max' } }); assert.match(await line(), /· max ·/);
+    add({ ...reply('m4', usage, {}, 'claude-haiku-4-5'), effort: 'low', isSidechain: true }); assert.match(await line(), /Opus 5.6 · max ·/); // a subagent's doesn't count
     add(reply('m5', usage, {}, 'claude-haiku-4-5')); assert.equal(await line(), 'Haiku 4.5 · 2.5k tokens');
-    add({ ...reply('m6', usage, {}, 'claude-haiku-4-5'), effort: 'not a level!' }); assert.doesNotMatch(await line(), /effort/);
+    add({ ...reply('m6', usage, {}, 'claude-haiku-4-5'), effort: 'not a level!' }); assert.equal(await line(), 'Haiku 4.5 · 3k tokens');
   },
   'the default image links point at files in this repo': () => {
     const { large_image: large, status_icon: icon } = require('../manifest.json').user_config;

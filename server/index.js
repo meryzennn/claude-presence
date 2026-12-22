@@ -5,6 +5,7 @@ const { Locations } = require('./locate.js');
 const { Transcripts } = require('./transcript.js');
 const { buildCard } = require('./card.js');
 const { githubUrl } = require('./github.js');
+const { parseHidden, isHidden } = require('./hidden.js');
 const { serve } = require('./mcp.js');
 const store = require('./store.js');
 
@@ -22,6 +23,8 @@ const config = {
   showProject: env('PRESENCE_SHOW_PROJECT') === 'true',
   showActivity: env('PRESENCE_SHOW_ACTIVITY') !== 'false',
   showGithub: env('PRESENCE_SHOW_GITHUB') === 'true',
+  showShipped: env('PRESENCE_SHOW_SHIPPED') !== 'false',
+  hidden: parseHidden(env('PRESENCE_HIDDEN_PROJECTS')),
   showEffort: env('PRESENCE_SHOW_EFFORT') !== 'false',
   showTokens: env('PRESENCE_SHOW_TOKENS') !== 'false',
   largeImage: env('PRESENCE_LARGE_IMAGE'),
@@ -72,7 +75,11 @@ async function tick() {
   const session = paused ? null : await transcripts.active();
   status = paused ? null : session?.status || 'chat';
   source = session?.source || null;
-  if (session && config.showGithub) session.github = await githubUrl(session.folder);
+  if (session) {
+    const github = config.showGithub || config.hidden.length ? await githubUrl(session.folder) : null;
+    if (isHidden(config.hidden, session.folder.cwd, github)) session.project = null;
+    else if (config.showGithub) session.github = github;
+  }
   const card = paused ? null : buildCard({ session, startedAt, customText: text, config });
   const next = JSON.stringify(card);
   if (next === shown || (shown === undefined && !card)) return;

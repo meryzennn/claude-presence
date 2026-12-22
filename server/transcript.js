@@ -4,12 +4,15 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { localPath } = require('./github.js');
+const { gitCommand, worked } = require('./shipped.js');
 
 const ACTIVE_MS = 5 * 60_000;        // a session counts as over this long after its last message
 const IDLE_MS = 2 * 60_000;          // waiting this long after a reply turns into idle
 const TOOL_MS = 45_000;              // keep saying "working" between tool calls this close together
 const LONG_TOOL_MS = 15 * 60_000;    // a tool that hasn't answered keeps the session active this long
 const LONG_TASK_MS = 30 * 60_000;    // the same for background tasks and subagents
+const PUSHED_MS = 3 * 60_000;        // how long the card celebrates a push
+const COMMITTED_MS = 60_000;         // and a commit
 const CHUNK = 1024 * 1024;
 
 class Transcripts {
@@ -72,7 +75,7 @@ class Transcripts {
 const list = (dir) => fs.readdir(dir, { withFileTypes: true }).catch(() => []);
 
 function freshSession(file) {
-  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, lastAt: 0, phase: 'thinking', toolAt: 0, tool: null, prompts: new Set(), promptAt: 0, background: new Map(), finished: new Set() };
+  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, lastAt: 0, phase: 'thinking', toolAt: 0, tool: null, prompts: new Set(), promptAt: 0, background: new Map(), finished: new Set(), gitCalls: new Map(), pushedAt: 0, committedAt: 0 };
 }
 
 // Reads only what was added since the last read.
@@ -116,6 +119,7 @@ function addLine(s, line) {
   if (r.cwd) s.cwd = r.cwd;
   if (!r.isSidechain) {
     startTask(s, r);
+    noteGit(s, r, at);
     updatePhase(s, r);
   }
 
@@ -145,6 +149,22 @@ function startTask(s, r) {
   const text = JSON.stringify(r.message?.content ?? '');
   const output = result.outputFile || /Output is being written to: (.+?\.output)/.exec(text)?.[1].replace(/\\\\/g, '\\');
   s.background.set(id, output ? localPath(output, s.file) : null);
+}
+
+// Remembers when a commit or push went through.
+function noteGit(s, r, at) {
+  const content = r.message?.content;
+  if (!Array.isArray(content)) return;
+  for (const b of content) {
+    if (b?.type === 'tool_use' && activity(b.name) === 'run') {
+      const kind = gitCommand(b.input?.command);
+      if (kind) s.gitCalls.set(b.id, kind);
+    } else if (b?.type === 'tool_result' && s.gitCalls.has(b.tool_use_id)) {
+      const kind = s.gitCalls.get(b.tool_use_id);
+      s.gitCalls.delete(b.tool_use_id);
+      if (worked(b)) s[kind === 'push' ? 'pushedAt' : 'committedAt'] = at;
+    }
+  }
 }
 
 // Returns whether a task ended.
@@ -227,7 +247,7 @@ function effortLevel({ effort }) {
 function summary(s, now) {
   let tokens = 0;
   for (const n of s.usage.values()) tokens += n;
-  return { model: s.model, effort: s.effort, tokens, project: projectName(s.cwd), status: status(s, now), activity: s.phase === 'waiting' && s.background.size ? 'background' : activity(s.tool), prompts: s.prompts.size };
+  return { model: s.model, effort: s.effort, tokens, project: projectName(s.cwd), status: status(s, now), activity: s.phase === 'waiting' && s.background.size ? 'background' : activity(s.tool), prompts: s.prompts.size, shipped: now - s.pushedAt < PUSHED_MS ? 'push' : now - s.committedAt < COMMITTED_MS ? 'commit' : null };
 }
 
 // The Code tab can work in <repo>/.claude/worktrees/<random name>; use the repo's name.

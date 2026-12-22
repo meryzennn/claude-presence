@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "claude-presence",
   "display_name": "Claude Presence",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Show your Claude Desktop activity on your Discord profile.",
   "long_description": "A Discord Rich Presence card for Claude Desktop. The card's timer shows how long the app has been open. While a Claude Code session is active it shows the model, effort level and token count, read from transcripts on this computer. No telemetry: the card is only sent to the Discord app on the same computer.",
   "author": { "name": "0x5zen" },
@@ -19,6 +19,8 @@
         "PRESENCE_SHOW_PROJECT": "${user_config.show_project}",
         "PRESENCE_SHOW_ACTIVITY": "${user_config.show_activity}",
         "PRESENCE_SHOW_GITHUB": "${user_config.show_github}",
+        "PRESENCE_SHOW_SHIPPED": "${user_config.show_shipped}",
+        "PRESENCE_HIDDEN_PROJECTS": "${user_config.hidden_projects}",
         "PRESENCE_SHOW_EFFORT": "${user_config.show_effort}",
         "PRESENCE_SHOW_TOKENS": "${user_config.show_tokens}",
         "PRESENCE_LARGE_IMAGE": "${user_config.large_image}",
@@ -60,6 +62,12 @@
       "description": "Other people on Discord will see the folder name of your active Claude Code session.",
       "default": false
     },
+    "hidden_projects": {
+      "type": "string",
+      "title": "Hidden projects",
+      "description": "Folder names separated by commas, for example \"secret-game, client-*\". Their name and GitHub button never show, even when the settings above and below are on.",
+      "required": false
+    },
     "show_activity": {
       "type": "boolean",
       "title": "Show what Claude is doing",
@@ -72,10 +80,16 @@
       "description": "Adds a \"View on GitHub\" button that links to your current project. The link shows the repo's name even if the repo is private.",
       "default": false
     },
+    "show_shipped": {
+      "type": "boolean",
+      "title": "Show when you ship",
+      "description": "Says \"Just shipped\" for 3 minutes after Claude pushes, and \"Just committed\" for 1 minute after a commit.",
+      "default": true
+    },
     "show_effort": {
       "type": "boolean",
       "title": "Show effort level",
-      "description": "The reasoning effort of the active Claude Code session, for example \"high effort\".",
+      "description": "The reasoning effort of the active Claude Code session, for example \"high\".",
       "default": true
     },
     "show_tokens": {

@@ -38,7 +38,9 @@ If double-clicking doesn't work, open the Extensions page in Claude Desktop's se
 | Idle | Nothing for 2 minutes after a reply | Taking a break | `idle.gif` |
 | Chat | Nothing from Claude Code for 5 minutes, and nothing still running | Using Claude Desktop | `chat.gif` |
 
-During a Claude Code session, the second line shows the model, effort level and token count, for example `Opus 5.6 · high effort · 42k tokens`. Models without effort levels leave that part out. A new effort level shows once Claude starts using it, which is from your next message.
+During a Claude Code session, the second line shows the model, effort level and token count, for example `Opus 5.6 · high · 42k tokens`. Models without effort levels leave that part out. A new effort level shows once Claude starts using it, which is from your next message.
+
+After Claude pushes, the first line says `Just shipped` for 3 minutes. After a commit, it says `Just committed` for 1 minute.
 
 Hover over the images for more: the big one shows the session's prompts and tokens, and the small icon shows the status.
 
@@ -64,9 +66,11 @@ It is **not** your all-time usage, your remaining plan limit or a cost. For your
 | Card image | this repo's `clawd-assets` folder | A link to one image, or to a folder with one GIF per status |
 | Status icon | this repo's `status-icons` folder | The small icon in the corner. Clear it to hide the icon |
 | Show project name | off | Shows your project's folder name, as in `Coding in my-app` |
+| Hidden projects | empty | Folder names separated by commas, such as `secret-game, client-*`. Their name and GitHub button never show |
 | Show what Claude is doing | on | Says `Editing files`, `Running commands` and so on. File names and commands are never shown |
 | Show a GitHub button | off | Adds a **View on GitHub** button for your current project. You won't see it on your own card, but others will |
-| Show effort level | on | Shows the session's reasoning effort, such as `high effort` |
+| Show when you ship | on | Says `Just shipped` after a push and `Just committed` after a commit |
+| Show effort level | on | Shows the session's reasoning effort, such as `high` |
 | Show token count | on | Shows the tokens used by the active session |
 | Discord Application ID | filled in | Change it to use your own Discord application |
 | `.claude` folder | found automatically | Set it only if you moved the folder somewhere unusual |
@@ -118,12 +122,15 @@ New WSL sessions can take up to a minute to show up. The extension checks only d
 
 - The card is public to anyone who can see your Discord activity. The project name is off by default.
 - From transcripts, only the model, effort level, kind of tool, number of prompts, token counts, times, status and folder name are used. Your prompts, Claude's replies and your code are never stored or sent.
+- To spot a commit or push, the extension checks the commands Claude runs on your computer. Only whether it was a commit or a push is kept, never the command or message.
+- Projects listed in **Hidden projects** never show their name or link. The rest of the card still works.
 - The GitHub button is off by default. When it's on, the project's address is read from `.git/config`, and a private repo's name will be visible in the link.
 - The extension makes no network requests. It talks only to the Discord app on your computer, and Discord loads the image from the link you set.
 - Your hide and custom text choices, and the time you opened Claude Desktop, are saved in `~/.claude-presence`. Delete that folder after uninstalling to remove everything.
 
 ## Limits
 
+- `Just shipped` appears only for commits and pushes Claude makes, not ones you run in your own terminal.
 - Extensions can't see the model or content of regular chats, so that card shows only the timer.
 - Claude Code sessions in a terminal or IDE show up too, but only while Claude Desktop is open.
 - Permission prompts aren't written to the transcript, so the card keeps its last status while one is open.
@@ -156,6 +163,8 @@ npm run pack   # builds dist/claude-presence.mcpb
 | `server/image.js` | Picks the image for the current status |
 | `server/locate.js` | Finds the `.claude` folders on Windows, WSL, macOS and Linux |
 | `server/transcript.js` | Reads the model, effort, tokens and status from transcripts |
+| `server/hidden.js` | Checks the hidden projects list |
+| `server/shipped.js` | Spots commits and pushes |
 | `server/github.js` | Finds the project's GitHub page for the button |
 | `server/discord.js` | Talks to Discord over local IPC |
 | `server/mcp.js` | The MCP protocol over stdio |
