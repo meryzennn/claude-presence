@@ -4,6 +4,10 @@
 
 **Show what you're doing in Claude Desktop on your Discord profile.**
 
+[![Download for Claude Desktop](https://img.shields.io/badge/Download-claude--presence.mcpb-6d5ae0?style=for-the-badge)](https://github.com/meryzennn/claude-presence/raw/main/dist/claude-presence.mcpb)
+
+<sub>Windows, macOS and Linux</sub>
+
 <img src="assets/working.gif" width="120" alt="Working"> <img src="assets/thinking.gif" width="120" alt="Thinking"> <img src="assets/waiting.gif" width="120" alt="Waiting"> <img src="assets/idle.gif" width="120" alt="Idle"> <img src="assets/chat.gif" width="120" alt="Chat">
 
 <sub><b>working</b> · <b>thinking</b> · <b>waiting</b> · <b>idle</b> · <b>chat</b></sub>
@@ -64,7 +68,7 @@ It is **not** your all-time usage, your remaining plan limit or a cost. For your
 
 ### Use your own images
 
-The animated cat is on by default. To use your own art, put `chat.gif`, `thinking.gif`, `working.gif`, `waiting.gif` and `idle.gif` in any public https folder and paste that link into **Card image**. For one image in every status, paste a link to that image. Images uploaded to the Discord Developer Portal can't be animated, which is why the card uses links.
+The animated terminal is on by default. To use your own art, put `chat.gif`, `thinking.gif`, `working.gif`, `waiting.gif` and `idle.gif` in any public https folder and paste that link into **Card image**. For one image in every status, paste a link to that image. Images uploaded to the Discord Developer Portal can't be animated, which is why the card uses links.
 
 ## Control it from chat
 
