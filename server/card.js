@@ -6,6 +6,8 @@
 //   details          = first line
 //   state            = second line
 //   timestamps.start = the running timer
+//   assets           = the big image, the small status icon, and their hover texts
+//   buttons          = links under the card (Discord hides them from you, others see them)
 const { imageFor } = require('./image.js');
 
 // First line during a Claude Code session: [with the project name, without it]
@@ -16,6 +18,19 @@ const SESSION_LINES = {
   idle: ['Idle in', 'Taking a break'],
 };
 
+// While working, the first line says what Claude is doing. File names and commands are never shown.
+const ACTIVITY_LINES = {
+  edit: ['Editing files in', 'Editing files with Claude'],
+  read: ['Reading files in', 'Reading files with Claude'],
+  search: ['Searching files in', 'Searching files with Claude'],
+  run: ['Running commands in', 'Running commands with Claude'],
+  web: ['Browsing the web for', 'Browsing the web with Claude'],
+  agent: ['Running subagents in', 'Running subagents with Claude'],
+};
+
+// Hover text of the small icon
+const STATUS_LABELS = { chat: 'Chatting', thinking: 'Thinking', working: 'Working', waiting: 'Your turn', idle: 'Idle' };
+
 function buildCard({ session, startedAt, customText, config }) {
   const status = session ? session.status : 'chat';
   const card = session ? codeCard(session, config) : chatCard(startedAt);
@@ -23,7 +38,13 @@ function buildCard({ session, startedAt, customText, config }) {
   card.name = config.title;
   if (customText) card.details = customText;
   const image = imageFor(status, config.largeImage);
-  if (image) card.assets = { large_image: image };
+  if (image) {
+    card.assets = { large_image: image, large_text: fit(session ? sessionTotals(session, config) : config.title) };
+    const icon = imageFor(status, config.statusIcon, 'png');
+    if (icon) Object.assign(card.assets, { small_image: icon, small_text: STATUS_LABELS[status] });
+    if (!card.assets.large_text) delete card.assets.large_text;
+  }
+  if (session?.github) card.buttons = [{ label: 'View on GitHub', url: session.github }];
 
   for (const key of ['name', 'details', 'state']) {
     card[key] = fit(card[key]);
@@ -42,7 +63,7 @@ function chatCard(startedAt) {
 
 // A Claude Code session is active (Code tab, terminal or IDE).
 function codeCard(session, config) {
-  const [inProject, plain] = SESSION_LINES[session.status];
+  const [inProject, plain] = (session.status === 'working' && config.showActivity && ACTIVITY_LINES[session.activity]) || SESSION_LINES[session.status];
   const info = [];
   if (session.model) info.push(prettyModel(session.model));
   if (config.showEffort && session.effort) info.push(`${session.effort} effort`);
@@ -54,6 +75,14 @@ function codeCard(session, config) {
     state: info.join(' · '),
     timestamps: { start: session.startedAt },
   };
+}
+
+// Hover text of the big image: "This session: 24 prompts · 3.8M tokens"
+function sessionTotals(session, config) {
+  const totals = [];
+  if (session.prompts) totals.push(`${session.prompts} prompt${session.prompts === 1 ? '' : 's'}`);
+  if (config.showTokens && session.tokens) totals.push(`${prettyNumber(session.tokens)} tokens`);
+  return totals.length ? `This session: ${totals.join(' · ')}` : config.title;
 }
 
 // claude-opus-4-1-20250805 -> Opus 4.1, claude-3-5-sonnet-20241022 -> Sonnet 3.5

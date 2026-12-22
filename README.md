@@ -32,13 +32,15 @@ If double-clicking doesn't work, open the Extensions page in Claude Desktop's se
 
 | Status | When | First line | Image |
 |---|---|---|---|
-| Working | Claude Code is using tools | Coding with Claude | `working.gif` |
+| Working | Claude Code is using tools | What Claude is doing, such as `Editing files with Claude` | `working.gif` |
 | Thinking | Claude Code is thinking or writing | Thinking with Claude | `thinking.gif` |
 | Waiting | Claude Code has replied and it's your turn | Reviewing with Claude | `waiting.gif` |
 | Idle | Nothing for 2 minutes after a reply | Taking a break | `idle.gif` |
 | Chat | No Claude Code activity for 5 minutes | Using Claude Desktop | `chat.gif` |
 
 During a Claude Code session, the second line shows the model, effort level and token count, for example `Opus 5.6 · high effort · 42k tokens`. Models without effort levels leave that part out.
+
+Hover over the images for more: the big one shows the session's prompts and tokens, and the small icon shows the status.
 
 ### What the token count means
 
@@ -60,7 +62,10 @@ It is **not** your all-time usage, your remaining plan limit or a cost. For your
 |---|---|---|
 | Card title | `Claude Desktop` | The top line of the card |
 | Card image | this repo's `assets` folder | A link to one image, or to a folder with one GIF per status |
+| Status icon | this repo's `status-icons` folder | The small icon in the corner. Clear it to hide the icon |
 | Show project name | off | Shows your project's folder name, as in `Coding in my-app` |
+| Show what Claude is doing | on | Says `Editing files`, `Running commands` and so on. File names and commands are never shown |
+| Show a GitHub button | off | Adds a **View on GitHub** button for your current project. You won't see it on your own card, but others will |
 | Show effort level | on | Shows the session's reasoning effort, such as `high effort` |
 | Show token count | on | Shows the tokens used by the active session |
 | Discord Application ID | filled in | Change it to use your own Discord application |
@@ -110,7 +115,8 @@ If you use Claude Code in Windows and WSL at the same time, the card follows whi
 ## Privacy
 
 - The card is public to anyone who can see your Discord activity. The project name is off by default.
-- From transcripts, only the model, effort level, token counts, times, status and folder name are used. Your prompts, Claude's replies and your code are never stored or sent.
+- From transcripts, only the model, effort level, kind of tool, number of prompts, token counts, times, status and folder name are used. Your prompts, Claude's replies and your code are never stored or sent.
+- The GitHub button is off by default. When it's on, the project's address is read from `.git/config`, and a private repo's name will be visible in the link.
 - The extension makes no network requests. It talks only to the Discord app on your computer, and Discord loads the image from the link you set.
 - Your hide and custom text choices are saved in `~/.claude-presence`. Delete that folder after uninstalling to remove everything.
 
@@ -147,6 +153,7 @@ npm run pack   # builds dist/claude-presence.mcpb
 | `server/image.js` | Picks the image for the current status |
 | `server/locate.js` | Finds the `.claude` folders on Windows, WSL, macOS and Linux |
 | `server/transcript.js` | Reads the model, effort, tokens, timer and status from transcripts |
+| `server/github.js` | Finds the project's GitHub page for the button |
 | `server/discord.js` | Talks to Discord over local IPC |
 | `server/mcp.js` | The MCP protocol over stdio |
 | `server/store.js` | Shared state, so only one copy controls the card |

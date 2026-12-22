@@ -1,6 +1,7 @@
 test/
 assets/
 clawd-assets/
+status-icons/
 dist/
 *.gif
 README.md

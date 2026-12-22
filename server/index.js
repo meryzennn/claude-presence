@@ -4,6 +4,7 @@ const { Discord } = require('./discord.js');
 const { Locations } = require('./locate.js');
 const { Transcripts } = require('./transcript.js');
 const { buildCard } = require('./card.js');
+const { githubUrl } = require('./github.js');
 const { serve } = require('./mcp.js');
 const store = require('./store.js');
 
@@ -19,9 +20,12 @@ const config = {
   clientId: env('PRESENCE_CLIENT_ID'),
   title: env('PRESENCE_TITLE') || 'Claude Desktop',
   showProject: env('PRESENCE_SHOW_PROJECT') === 'true',
+  showActivity: env('PRESENCE_SHOW_ACTIVITY') !== 'false',
+  showGithub: env('PRESENCE_SHOW_GITHUB') === 'true',
   showEffort: env('PRESENCE_SHOW_EFFORT') !== 'false',
   showTokens: env('PRESENCE_SHOW_TOKENS') !== 'false',
   largeImage: env('PRESENCE_LARGE_IMAGE'),
+  statusIcon: env('PRESENCE_STATUS_ICON'),
   claudeDir: env('PRESENCE_CLAUDE_DIR'), // null = find it
 };
 
@@ -69,6 +73,7 @@ async function tick() {
   const session = paused ? null : await transcripts.active();
   status = paused ? null : session?.status || 'chat';
   source = session?.source || null;
+  if (session && config.showGithub) session.github = await githubUrl(session.folder);
   const card = paused ? null : buildCard({ session, startedAt, customText: text, config });
   const next = JSON.stringify(card);
   if (next === shown || (shown === undefined && !card)) return;

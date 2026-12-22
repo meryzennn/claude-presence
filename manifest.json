@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "claude-presence",
   "display_name": "Claude Presence",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Show your Claude Desktop activity on your Discord profile.",
   "long_description": "A Discord Rich Presence card for Claude Desktop. In regular chats the card shows how long the app has been open. While a Claude Code session is active it shows the model, effort level and token count, read from transcripts on this computer. No telemetry: the card is only sent to the Discord app on the same computer.",
   "author": { "name": "0x5zen" },
@@ -17,9 +17,12 @@
         "PRESENCE_CLIENT_ID": "${user_config.client_id}",
         "PRESENCE_TITLE": "${user_config.title}",
         "PRESENCE_SHOW_PROJECT": "${user_config.show_project}",
+        "PRESENCE_SHOW_ACTIVITY": "${user_config.show_activity}",
+        "PRESENCE_SHOW_GITHUB": "${user_config.show_github}",
         "PRESENCE_SHOW_EFFORT": "${user_config.show_effort}",
         "PRESENCE_SHOW_TOKENS": "${user_config.show_tokens}",
         "PRESENCE_LARGE_IMAGE": "${user_config.large_image}",
+        "PRESENCE_STATUS_ICON": "${user_config.status_icon}",
         "PRESENCE_CLAUDE_DIR": "${user_config.claude_dir}"
       }
     }
@@ -44,10 +47,29 @@
       "default": "https://github.com/meryzennn/claude-presence/tree/main/clawd-assets",
       "required": false
     },
+    "status_icon": {
+      "type": "string",
+      "title": "Status icon",
+      "description": "The small icon in the corner of the card image. Use a link to an image, or to a folder that holds chat.png, thinking.png, working.png, waiting.png and idle.png. Clear it to hide the icon.",
+      "default": "https://github.com/meryzennn/claude-presence/tree/main/status-icons",
+      "required": false
+    },
     "show_project": {
       "type": "boolean",
       "title": "Show project name",
       "description": "Other people on Discord will see the folder name of your active Claude Code session.",
+      "default": false
+    },
+    "show_activity": {
+      "type": "boolean",
+      "title": "Show what Claude is doing",
+      "description": "For example \"Editing files\" or \"Running commands\". File names and commands are never shown.",
+      "default": true
+    },
+    "show_github": {
+      "type": "boolean",
+      "title": "Show a GitHub button",
+      "description": "Adds a \"View on GitHub\" button that links to your current project. The link shows the repo's name even if the repo is private.",
       "default": false
     },
     "show_effort": {

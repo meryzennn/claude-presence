@@ -33,7 +33,7 @@ class Transcripts {
     this.sessions = open;
     if (!best) return null;
     this.locations.showing(best.label, now);
-    return { ...summary(best.s, now), source: best.label };
+    return { ...summary(best.s, now), source: best.label, folder: { cwd: best.s.cwd, file: best.s.file } };
   }
 
   async #changedFiles(places, now) {
@@ -60,7 +60,7 @@ class Transcripts {
 const list = (dir) => fs.readdir(dir, { withFileTypes: true }).catch(() => []);
 
 function freshSession(file) {
-  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, activeMs: 0, lastAt: 0, phase: 'thinking', toolAt: 0 };
+  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, activeMs: 0, lastAt: 0, phase: 'thinking', toolAt: 0, tool: null, prompts: new Set() };
 }
 
 // Reads only what was added since the last read.
@@ -123,14 +123,33 @@ function updatePhase(s, r) {
   const blocks = Array.isArray(content) ? content : [{ type: 'text', text: content }];
   const has = (type) => blocks.some((b) => b?.type === type);
   if (r.type === 'assistant') {
-    if (has('tool_use')) { s.phase = 'working'; s.toolAt = s.lastAt; }
+    if (has('tool_use')) {
+      s.phase = 'working';
+      s.toolAt = s.lastAt;
+      s.tool = blocks.findLast((b) => b?.type === 'tool_use').name;
+    }
     else s.phase = r.message?.stop_reason === 'end_turn' ? 'waiting' : 'thinking';
   } else if (blocks.some((b) => String(b?.text || '').startsWith('[Request interrupted'))) {
     s.phase = 'waiting';
   } else {
     s.phase = 'thinking';
-    if (!has('tool_result')) s.toolAt = 0; // a new prompt starts a new turn
+    if (has('tool_result')) return;
+    s.toolAt = 0; // a new prompt starts a new turn
+    s.tool = null;
+    // Slash commands and automatic notices are written as <tags>, so they aren't prompts.
+    if (!blocks.some((b) => String(b?.text || '').startsWith('<'))) s.prompts.add(r.uuid || r.timestamp);
   }
+}
+
+// The kind of tool, never its name: names of connected tools can be private.
+function activity(tool) {
+  if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(tool)) return 'edit';
+  if (/^(Read|NotebookRead)$/.test(tool)) return 'read';
+  if (/^(Grep|Glob|LS)$/.test(tool)) return 'search';
+  if (/^(Bash|BashOutput|PowerShell)$/.test(tool)) return 'run';
+  if (/^(WebFetch|WebSearch)$/.test(tool)) return 'web';
+  if (/^(Task|Agent)$/.test(tool)) return 'agent';
+  return null;
 }
 
 function status(s, now) {
@@ -146,7 +165,7 @@ function effortLevel({ effort }) {
 function summary(s, now) {
   let tokens = 0;
   for (const n of s.usage.values()) tokens += n;
-  return { model: s.model, effort: s.effort, tokens, project: projectName(s.cwd), startedAt: s.lastAt - s.activeMs, status: status(s, now) };
+  return { model: s.model, effort: s.effort, tokens, project: projectName(s.cwd), startedAt: s.lastAt - s.activeMs, status: status(s, now), activity: activity(s.tool), prompts: s.prompts.size };
 }
 
 // The Code tab can work in <repo>/.claude/worktrees/<random name>; use the repo's name.

@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const { encode, OP, socketPaths } = require('../server/discord.js');
 const { prettyModel, prettyNumber, fit } = require('../server/card.js');
 const { imageFor } = require('../server/image.js');
+const { githubUrl, localPath, originUrl } = require('../server/github.js');
 const { Locations } = require('../server/locate.js');
 const { Transcripts, projectName } = require('../server/transcript.js');
 
@@ -197,6 +198,53 @@ const tests = {
     for (const m of [9, 6, 3, 1]) add({ type: 'progress', data: { type: 'bash_progress' }, timestamp: ago(m) });
     const s = await t.active(now); assert.equal(s.status, 'working'); assert.equal(Math.round((now - s.startedAt) / 60_000), 12);
   },
+  'says what Claude is doing, without names': async () => {
+    const { buildCard } = require('../server/card.js');
+    const h = home('activity'); const add = transcript(h, '/a/shop'); const t = new Transcripts(new Locations({ chosen: h }));
+    const card = async (config = {}) => buildCard({ session: await t.active(), startedAt: 1, config: { title: 'T', showActivity: true, showProject: true, showTokens: true, largeImage: 'big', statusIcon: 'https://x.dev/icons', ...config } });
+    const use = (name, input = { file_path: '/a/shop/SECRET.ts', command: 'SECRET' }) => add(reply(name, { input_tokens: 1000 }, { content: [{ type: 'tool_use', name, input }] }));
+    add({ ...PROMPT, uuid: 'p1' }, { ...PROMPT, uuid: 'p1' }, { ...PROMPT, uuid: 'p2' }, { type: 'user', uuid: 'c1', message: { content: '<command-name>/effort</command-name>' } });
+    const lines = { Edit: 'Editing files in shop', Write: 'Editing files in shop', Read: 'Reading files in shop', Grep: 'Searching files in shop', Bash: 'Running commands in shop', WebSearch: 'Browsing the web for shop', Agent: 'Running subagents in shop', TodoWrite: 'Coding in shop', mcp__SECRET__query: 'Coding in shop' };
+    for (const [tool, line] of Object.entries(lines)) { use(tool); assert.equal((await card()).details, line, tool); }
+    use('Read'); add(RESULT); assert.equal((await card()).details, 'Reading files in shop'); // between tool calls
+    assert.equal((await card({ showProject: false })).details, 'Reading files with Claude');
+    assert.equal((await card({ showActivity: false })).details, 'Coding in shop');
+    assert.deepEqual((await card()).assets, { large_image: 'big', large_text: 'This session: 2 prompts · 9k tokens', small_image: 'https://x.dev/icons/working.png', small_text: 'Working' });
+    assert.equal((await card({ showTokens: false })).assets.large_text, 'This session: 2 prompts');
+    assert.deepEqual(Object.keys((await card({ statusIcon: null })).assets), ['large_image', 'large_text']);
+    assert.equal((await card({ largeImage: null })).assets, undefined); // Discord needs a big image to pin the small one to
+    assert.doesNotMatch(JSON.stringify(await card()), /SECRET/);
+    add({ ...PROMPT, uuid: 'p3' }); assert.equal((await card()).details, 'Thinking in shop');
+    assert.equal(buildCard({ session: null, startedAt: 1, config: { title: 'T', largeImage: 'big', statusIcon: 'dot' } }).assets.small_text, 'Chatting');
+  },
+  'finds the GitHub page of a project': async () => {
+    const url = (u) => originUrl(`[core]\n\tbare = false\n[remote "backup"]\n\turl = https://github.com/x/backup.git\n[remote "origin"]\n\turl = ${u}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n`);
+    for (const u of ['https://github.com/me/shop.git', 'https://github.com/me/shop', 'git@github.com:me/shop.git', 'ssh://git@github.com/me/shop.git', 'https://me:SECRET@github.com/me/shop.git/']) {
+      assert.equal(url(u), 'https://github.com/me/shop', u);
+    }
+    for (const u of ['https://gitlab.com/me/shop.git', 'https://github.com.evil.dev/me/shop', 'https://notgithub.com/me/shop', '/srv/shop.git']) assert.equal(url(u), null, u);
+    assert.equal(originUrl('[core]\n'), null);
+    assert.equal(localPath('/home/me/shop', '\\\\wsl$\\Ubuntu\\home\\me\\.claude\\projects\\x\\s.jsonl'), '\\\\wsl$\\Ubuntu\\home\\me\\shop');
+    assert.equal(localPath('/home/me/shop', '/home/me/.claude/projects/x/s.jsonl'), '/home/me/shop');
+
+    // From a subfolder, from a worktree, and outside any repo.
+    const repo = home('repo'); const git = path.join(repo, '.git'); const tree = path.join(repo, '.claude/worktrees/lucid-fox');
+    for (const d of [path.join(git, 'worktrees/lucid-fox'), path.join(repo, 'src/deep'), tree]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(git, 'config'), '[remote "origin"]\n\turl = git@github.com:me/shop.git\n');
+    fs.writeFileSync(path.join(git, 'worktrees/lucid-fox/commondir'), '../..\n');
+    fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${path.join(git, 'worktrees/lucid-fox')}\n`);
+    assert.equal(await githubUrl({ cwd: path.join(repo, 'src/deep') }), 'https://github.com/me/shop');
+    assert.equal(await githubUrl({ cwd: tree }), 'https://github.com/me/shop');
+    assert.equal(await githubUrl({ cwd: path.join(root, 'nowhere') }), null);
+
+    // On the real card: only when it's turned on.
+    const d = fakeDiscord(repo); transcript(repo, repo)(reply('m', { input_tokens: 10 }));
+    let x = extension(repo); await until('card', () => d.last()); assert.equal(d.last().buttons, undefined); await x.quit();
+    const seen = d.cards.length; x = extension(repo, { PRESENCE_SHOW_GITHUB: 'true' });
+    await until('button', () => d.cards.slice(seen).find((c) => c?.buttons));
+    assert.deepEqual(d.last().buttons, [{ label: 'View on GitHub', url: 'https://github.com/me/shop' }]);
+    await x.quit(); await d.stop();
+  },
   'shows the effort level of the session': async () => {
     const { buildCard } = require('../server/card.js');
     const h = home('effort'); const add = transcript(path.join(h), '/a/b'); const t = new Transcripts(new Locations({ chosen: h }));
@@ -227,9 +275,16 @@ const tests = {
     assert.equal(await minutesShown('lunch', [...range(110, 80, 3), ...hour]), 90);
     assert.equal(await minutesShown('reordered', [...range(60, 3, 3), ...range(600, 560, 3), 0]), 60);
   },
-  'the default card image points at the assets folder': () => {
-    const link = require('../manifest.json').user_config.large_image.default;
-    assert.equal(imageFor('idle', link), 'https://raw.githubusercontent.com/meryzennn/claude-presence/main/assets/idle.gif');
+  'the default image links point at files in this repo': () => {
+    const { large_image: large, status_icon: icon } = require('../manifest.json').user_config;
+    const base = 'https://raw.githubusercontent.com/meryzennn/claude-presence/main/';
+    for (const status of ['chat', 'thinking', 'working', 'waiting', 'idle']) {
+      for (const link of [imageFor(status, large.default), imageFor(status, icon.default, 'png')]) {
+        assert.ok(link.startsWith(base), link);
+        const file = path.join(__dirname, '..', link.slice(base.length));
+        if (fs.existsSync(path.dirname(file))) assert.ok(fs.existsSync(file), file);
+      }
+    }
   },
   'socket locations per OS': () => {
     assert.equal(socketPaths({ platform: 'win32' })[0], '\\\\?\\pipe\\discord-ipc-0');
@@ -260,7 +315,7 @@ const tests = {
     await until('code card', () => d.last()?.state === 'Opus 4.1 · 1.5k tokens');
     assert.equal(d.last().details, 'Thinking with Claude');
     add(reply('m1', { input_tokens: 1000, output_tokens: 100, cache_creation_input_tokens: 400 }, { content: TOOL }));
-    await until('tool use', () => d.last()?.details === 'Coding with Claude');
+    await until('tool use', () => d.last()?.details === 'Running commands with Claude');
     add(reply('m2', { input_tokens: 500, output_tokens: 0 }, { stop_reason: 'end_turn' }));
     await until('turn finished', () => d.last()?.details === 'Reviewing with Claude' && d.last().state === 'Opus 4.1 · 2k tokens');
     assert.doesNotMatch(JSON.stringify(d.cards), /secret/i);
@@ -270,10 +325,10 @@ const tests = {
     const h = home('project'); const d = fakeDiscord(h);
     transcript(h, '/home/a/toko')(reply('m', { input_tokens: 10 }, { content: TOOL }));
     const x = extension(h, { PRESENCE_SHOW_PROJECT: 'true', PRESENCE_SHOW_TOKENS: 'false', PRESENCE_LARGE_IMAGE: 'logo', PRESENCE_TITLE: 'Other Title' });
-    await until('project name', () => d.last()?.details === 'Coding in toko');
+    await until('project name', () => d.last()?.details === 'Running commands in toko');
     assert.equal(d.last().state, 'Opus 4.1');
     assert.equal(d.last().name, 'Other Title');
-    assert.deepEqual(d.last().assets, { large_image: 'logo' });
+    assert.deepEqual(d.last().assets, { large_image: 'logo', large_text: 'Other Title' });
     await x.quit(); await d.stop();
   },
   'the image follows the status': async () => {
@@ -283,7 +338,7 @@ const tests = {
     const add = transcript(h, '/a/b');
     const says = (line) => assert.equal(d.last().details, line);
     add(PROMPT); await shows('thinking'); says('Thinking with Claude');
-    add(reply('m1', { input_tokens: 10 }, { content: TOOL })); await shows('working'); says('Coding with Claude');
+    add(reply('m1', { input_tokens: 10 }, { content: TOOL })); await shows('working'); says('Running commands with Claude');
     add(RESULT); await sleep(250); assert.match(d.last().assets.large_image, /working/); // still the same turn
     add(reply('m2', { input_tokens: 10 }, { stop_reason: 'end_turn' })); await shows('waiting'); says('Reviewing with Claude');
     add(PROMPT); await shows('thinking'); // a new prompt doesn't inherit "working"
