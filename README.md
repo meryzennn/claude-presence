@@ -8,7 +8,7 @@
 
 <sub>Windows, macOS and Linux</sub>
 
-<img src="assets/working.gif" width="120" alt="Working"> <img src="assets/thinking.gif" width="120" alt="Thinking"> <img src="assets/waiting.gif" width="120" alt="Waiting"> <img src="assets/idle.gif" width="120" alt="Idle"> <img src="assets/chat.gif" width="120" alt="Chat">
+<img src="clawd/working.gif" width="120" alt="Working"> <img src="assets/thinking.gif" width="120" alt="Thinking"> <img src="assets/waiting.gif" width="120" alt="Waiting"> <img src="assets/idle.gif" width="120" alt="Idle"> <img src="assets/chat.gif" width="120" alt="Chat">
 
 <sub><b>working</b> · <b>thinking</b> · <b>waiting</b> · <b>idle</b> · <b>chat</b></sub>
 
