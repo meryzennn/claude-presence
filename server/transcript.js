@@ -4,7 +4,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
-const ACTIVE_MS = 5 * 60_000;        // a session counts as over once its file is quiet this long
+const ACTIVE_MS = 5 * 60_000;        // a session counts as over this long after its last message
 const BREAK_MS = 5 * 60_000;         // a break longer than this doesn't count towards the timer
 const NEW_STRETCH_MS = 30 * 60_000;  // a break this long restarts the timer
 const IDLE_MS = 2 * 60_000;          // waiting this long after a reply turns into idle
@@ -14,24 +14,30 @@ const CHUNK = 1024 * 1024;
 class Transcripts {
   constructor(locations) {
     this.locations = locations;
-    this.current = null;
+    this.sessions = new Map(); // file -> what we've read of it so far
   }
 
-  // The most recently written session, or null when none is active.
+  // The session with the newest message, or null when none is active.
+  // A changed file isn't enough: just reopening an old session also writes to it.
   async active(now = Date.now()) {
-    const places = await this.locations.list(now);
-    const newest = await this.#newest(places);
-    if (!newest || now - newest.mtimeMs > ACTIVE_MS) { this.current = null; return null; }
-    if (this.current?.file !== newest.file || newest.size < this.current.offset) {
-      this.current = freshSession(newest.file);
+    const files = await this.#changedFiles(await this.locations.list(now), now);
+    const open = new Map();
+    let best = null;
+    for (const { label, file, size } of files) {
+      let s = this.sessions.get(file);
+      if (!s || size < s.offset) s = freshSession(file);
+      try { await readNew(s); } catch { continue; } // deleted in the meantime
+      open.set(file, s);
+      if (now - s.lastAt <= ACTIVE_MS && (!best || s.lastAt > best.s.lastAt)) best = { label, s };
     }
-    this.locations.showing(newest.label, now);
-    await readNew(this.current);
-    return this.current.lastAt ? { ...summary(this.current, now), source: newest.label } : null;
+    this.sessions = open;
+    if (!best) return null;
+    this.locations.showing(best.label, now);
+    return { ...summary(best.s, now), source: best.label };
   }
 
-  async #newest(places) {
-    let best = null;
+  async #changedFiles(places, now) {
+    const files = [];
     for (const { label, dir: claudeDir } of places) {
       const root = path.join(claudeDir, 'projects');
       for (const dir of await list(root)) {
@@ -42,12 +48,12 @@ class Transcripts {
           const file = path.join(folder, f.name);
           try {
             const st = await fs.stat(file);
-            if (!best || st.mtimeMs > best.mtimeMs) best = { label, file, mtimeMs: st.mtimeMs, size: st.size };
+            if (now - st.mtimeMs <= ACTIVE_MS) files.push({ label, file, size: st.size });
           } catch { /* deleted in the meantime */ }
         }
       }
     }
-    return best;
+    return files;
   }
 }
 
@@ -79,7 +85,10 @@ function addLine(s, line) {
   if (!line.trim()) return;
   let r;
   try { r = JSON.parse(line); } catch { return; }
-  if (!r || typeof r !== 'object' || (r.type !== 'user' && r.type !== 'assistant')) return;
+  if (!r || typeof r !== 'object' || r.isMeta) return;
+  // Long-running commands and subagents report progress between messages.
+  const progress = r.type === 'progress' && !/hook/.test(r.data?.type || '');
+  if (r.type !== 'user' && r.type !== 'assistant' && !progress) return;
 
   const at = Date.parse(r.timestamp);
   if (at > s.lastAt) {
@@ -88,8 +97,9 @@ function addLine(s, line) {
     else if (gap <= BREAK_MS) s.activeMs += gap;
     s.lastAt = at;
   }
+  if (progress) return;
   if (r.cwd) s.cwd = r.cwd;
-  if (!r.isSidechain && !r.isMeta) updatePhase(s, r);
+  if (!r.isSidechain) updatePhase(s, r);
 
   const m = r.message;
   if (r.type !== 'assistant' || !m) return;

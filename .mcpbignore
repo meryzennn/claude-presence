@@ -1,6 +1,8 @@
 test/
 assets/
+clawd-assets/
 dist/
+*.gif
 README.md
 .gitignore
 *.zip

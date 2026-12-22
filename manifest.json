@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "claude-presence",
   "display_name": "Claude Presence",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Show your Claude Desktop activity on your Discord profile.",
   "long_description": "A Discord Rich Presence card for Claude Desktop. In regular chats the card shows how long the app has been open. While a Claude Code session is active it shows the model, effort level and token count, read from transcripts on this computer. No telemetry: the card is only sent to the Discord app on the same computer.",
   "author": { "name": "0x5zen" },

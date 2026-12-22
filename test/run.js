@@ -175,6 +175,28 @@ const tests = {
     installed = false; calls.length = 0;
     assert.equal((await make().list(0)).length, 1); assert.deepEqual(calls, ['reg.exe']);
   },
+  'reopening an old session does not put it on the card': async () => {
+    const h = home('reopened'); const now = Date.now(); const ago = (m) => new Date(now - m * 60_000).toISOString();
+    const old = transcript(h, '/a/last-night', 'old'); const t = new Transcripts(new Locations({ chosen: h }));
+    for (let m = 680; m >= 620; m -= 3) old({ ...reply(`o${m}`, { input_tokens: 9 }, { stop_reason: 'end_turn' }), timestamp: ago(m) });
+    old({ type: 'last-prompt', timestamp: undefined }, { ...PROMPT, isMeta: true }, { type: 'progress', data: { type: 'hook_progress' } });
+    assert.equal(await t.active(now), null); // the file is fresh, the messages aren't
+    const current = transcript(h, '/a/today', 'current');
+    for (let m = 60; m >= 0; m -= 3) current({ ...reply(`c${m}`, { input_tokens: 1 }, { content: TOOL }), timestamp: ago(m) });
+    await sleep(20); old({ type: 'last-prompt', timestamp: undefined }); // the old file changes last
+    const s = await t.active(now);
+    assert.equal(s.project, 'today'); assert.equal(Math.round((now - s.startedAt) / 60_000), 60); assert.equal(s.tokens, 21);
+    old({ ...PROMPT, timestamp: new Date(now + 1000).toISOString() }); // continuing it for real does bring it back
+    const back = await t.active(now + 1000);
+    assert.equal(back.project, 'last-night'); assert.equal(back.startedAt, now + 1000);
+  },
+  'a long-running command keeps the session active': async () => {
+    const h = home('long'); const now = Date.now(); const ago = (m) => new Date(now - m * 60_000).toISOString();
+    const add = transcript(h, '/a/b'); const t = new Transcripts(new Locations({ chosen: h }));
+    add({ ...reply('m1', { input_tokens: 1 }, { content: TOOL }), timestamp: ago(12) });
+    for (const m of [9, 6, 3, 1]) add({ type: 'progress', data: { type: 'bash_progress' }, timestamp: ago(m) });
+    const s = await t.active(now); assert.equal(s.status, 'working'); assert.equal(Math.round((now - s.startedAt) / 60_000), 12);
+  },
   'shows the effort level of the session': async () => {
     const { buildCard } = require('../server/card.js');
     const h = home('effort'); const add = transcript(path.join(h), '/a/b'); const t = new Transcripts(new Locations({ chosen: h }));
@@ -266,6 +288,7 @@ const tests = {
     add(reply('m2', { input_tokens: 10 }, { stop_reason: 'end_turn' })); await shows('waiting'); says('Reviewing with Claude');
     add(PROMPT); await shows('thinking'); // a new prompt doesn't inherit "working"
     add({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }); await shows('waiting');
+    fs.rmSync(path.join(h, '.claude/projects/-x/session.jsonl'));
     const old = transcript(h, '/a/b', 'older'); const ago = new Date(Date.now() - 180_000).toISOString();
     old({ ...reply('m3', { input_tokens: 10 }, { stop_reason: 'end_turn' }), timestamp: ago }); await shows('idle'); says('Taking a break');
     await x.quit(); await d.stop();
