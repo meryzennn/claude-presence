@@ -41,7 +41,7 @@
       "type": "string",
       "title": "Card image",
       "description": "An https link to an image or GIF, or a link to a folder that holds chat.gif, thinking.gif, working.gif, waiting.gif and idle.gif to change the image by status. Clear it to use your application's icon.",
-      "default": "https://github.com/meryzennn/claude-presence/tree/main/assets",
+      "default": "https://github.com/meryzennn/claude-presence/tree/main/clawd-assets",
       "required": false
     },
     "show_project": {
