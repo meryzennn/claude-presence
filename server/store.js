@@ -8,7 +8,7 @@ const path = require('node:path');
 const DIR = process.env.PRESENCE_DATA_DIR || path.join(os.homedir(), '.claude-presence');
 const LOCK = path.join(DIR, 'active.json');
 const PREFS = path.join(DIR, 'prefs.json');
-const PLAYTIME = path.join(DIR, 'playtime.json');
+const OPENED = path.join(DIR, 'opened.json');
 const STALE_MS = 30_000;
 
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
@@ -46,17 +46,16 @@ function prefs(now = Date.now()) {
 }
 const setPrefs = (patch) => write(PREFS, { ...(read(PREFS) || {}), ...patch });
 
-// The playtime can't be worked out again once old transcripts are gone, so it's
-// written to a second file first. A crash halfway then leaves the old one intact.
-const playtime = {
-  load: () => {
-    const p = read(PLAYTIME);
-    return Number.isFinite(p?.total) && Number.isFinite(p?.until) ? p : null;
-  },
-  save: (value) => {
-    write(`${PLAYTIME}.new`, value);
-    fs.renameSync(`${PLAYTIME}.new`, PLAYTIME);
-  },
-};
+// When Claude Desktop was opened. It can restart this extension while it stays
+// open, for example after a settings change, and then the time is kept. Closing
+// Claude Desktop gives the next start a new parent process, so it begins again.
+function openedAt(now = Date.now()) {
+  const app = process.ppid;
+  const saved = read(OPENED);
+  const sinceBoot = now - os.uptime() * 1000;
+  if (app > 1 && saved?.app === app && saved.at <= now && saved.at >= sinceBoot) return saved.at;
+  try { write(OPENED, { app, at: now }); } catch { /* then a restart simply begins again */ }
+  return now;
+}
 
-module.exports = { claim, release, prefs, setPrefs, playtime, status: () => read(LOCK) };
+module.exports = { claim, release, prefs, setPrefs, openedAt, status: () => read(LOCK) };

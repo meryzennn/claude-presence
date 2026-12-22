@@ -4,22 +4,18 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { localPath } = require('./github.js');
-const { countUp, memory, LONG_BREAK_MS, FIRST_LOOK_MS } = require('./playtime.js');
 
 const ACTIVE_MS = 5 * 60_000;        // a session counts as over this long after its last message
 const IDLE_MS = 2 * 60_000;          // waiting this long after a reply turns into idle
 const TOOL_MS = 45_000;              // keep saying "working" between tool calls this close together
 const LONG_TOOL_MS = 15 * 60_000;    // a tool that hasn't answered keeps the session active this long
 const LONG_TASK_MS = 30 * 60_000;    // the same for background tasks and subagents
-const MAX_TASK_MS = 12 * 3600_000;   // longest finished background task that counts as work
 const CHUNK = 1024 * 1024;
 
 class Transcripts {
-  constructor(locations, saved = memory()) {
+  constructor(locations) {
     this.locations = locations;
-    this.saved = saved;
     this.sessions = new Map(); // file -> what we've read of it so far
-    this.playtime = null;      // { total, endedAt, startedAt }
   }
 
   // The session to show, or null when none is active. The card stays with the
@@ -30,48 +26,24 @@ class Transcripts {
     const files = await this.#allFiles(await this.locations.list(now));
     const recent = files.filter((f) => now - f.mtimeMs <= LONG_TASK_MS || this.sessions.get(f.file)?.background.size);
     for (const f of recent) await this.#read(f);
+    const kept = new Set(recent.map((f) => f.file));
+    for (const [file, s] of this.sessions) if (!kept.has(file) && !s.background.size) this.sessions.delete(file);
 
     const active = [];
     for (const { label, file } of recent) {
       const s = this.sessions.get(file);
       if (s && (await isActive(s, now))) active.push({ label, s, status: status(s, now) });
     }
-    await this.#updatePlaytime(files, new Set(active.filter((a) => a.status === 'working').map((a) => a.s)), now);
     this.locations.watch(active.map((a) => a.label), now);
     if (!active.length) return null;
     const running = active.filter((a) => a.status === 'working' || a.status === 'thinking');
     const [best] = (running.length ? running : active).sort((a, b) => b.s.promptAt - a.s.promptAt || b.s.lastAt - a.s.lastAt);
-    return { ...summary(best.s, now), startedAt: this.playtime.startedAt, running: running.length, source: best.label, folder: { cwd: best.s.cwd, file: best.s.file } };
+    return { ...summary(best.s, now), running: running.length, source: best.label, folder: { cwd: best.s.cwd, file: best.s.file } };
   }
 
-  // Adds the work in these files to the saved playtime.
-  async #updatePlaytime(files, busy, now) {
-    let saved = this.saved.load();
-    if (!saved) this.#save(saved = { total: 0, until: now - FIRST_LOOK_MS });
-    for (const f of files) if (!this.sessions.has(f.file) && f.mtimeMs >= saved.until) await this.#read(f);
-
-    const periods = [];
-    for (const s of this.sessions.values()) {
-      s.periods.forEach(([start, end], i) => periods.push([start, busy.has(s) && i === s.periods.length - 1 ? now : end]));
-    }
-    this.playtime = countUp(periods, saved, now);
-    // Once a long break starts, everything before it is final.
-    const { total, endedAt } = this.playtime;
-    if (!busy.size && endedAt > saved.until && now - endedAt > LONG_BREAK_MS) this.#save(saved = { total, until: endedAt });
-    for (const [file, s] of this.sessions) {
-      if (s.mtimeMs < saved.until && now - s.mtimeMs > LONG_TASK_MS && !s.background.size) this.sessions.delete(file);
-    }
-  }
-
-  // If the file is locked for a moment, the card carries on and the next look saves it.
-  #save(value) {
-    try { this.saved.save(value); } catch { /* next time */ }
-  }
-
-  async #read({ file, size, mtimeMs }) {
+  async #read({ file, size }) {
     let s = this.sessions.get(file);
     if (!s || size < s.offset) s = freshSession(file);
-    s.mtimeMs = mtimeMs;
     this.sessions.set(file, s);
     if (size > s.offset) await readNew(s).catch(() => this.sessions.delete(file)); // deleted in the meantime
   }
@@ -100,7 +72,7 @@ class Transcripts {
 const list = (dir) => fs.readdir(dir, { withFileTypes: true }).catch(() => []);
 
 function freshSession(file) {
-  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, periods: [], lastAt: 0, phase: 'thinking', toolAt: 0, tool: null, prompts: new Set(), promptAt: 0, background: new Map(), finished: new Set() };
+  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, lastAt: 0, phase: 'thinking', toolAt: 0, tool: null, prompts: new Set(), promptAt: 0, background: new Map(), finished: new Set() };
 }
 
 // Reads only what was added since the last read.
@@ -127,18 +99,19 @@ function addLine(s, line) {
   try { r = JSON.parse(line); } catch { return; }
   if (!r || typeof r !== 'object') return;
   // A background task that ended reports back in a notice, in one of two kinds of line.
-  const ended = r.isSidechain ? 0 : endTasks(s, r);
+  const ended = !r.isSidechain && endTasks(s, r);
+  const at = Date.parse(r.timestamp) || 0;
   if (r.type === 'queue-operation' || r.isMeta) {
     // A message you typed while Claude was busy
-    if (r.operation === 'enqueue' && typeof r.content === 'string' && !r.content.trimStart().startsWith('<')) s.promptAt = Date.parse(r.timestamp) || s.promptAt;
-    if (ended) addTime(s, Date.parse(r.timestamp), ended);
+    if (r.operation === 'enqueue' && typeof r.content === 'string' && !r.content.trimStart().startsWith('<')) s.promptAt = at || s.promptAt;
+    if (ended) s.lastAt = Math.max(s.lastAt, at);
     return;
   }
   // Long-running commands and subagents report progress between messages.
   const progress = r.type === 'progress' && !/hook/.test(r.data?.type || '');
   if (r.type !== 'user' && r.type !== 'assistant' && !progress) return;
 
-  addTime(s, Date.parse(r.timestamp), ended);
+  s.lastAt = Math.max(s.lastAt, at);
   if (progress) return;
   if (r.cwd) s.cwd = r.cwd;
   if (!r.isSidechain) {
@@ -162,15 +135,6 @@ function addLine(s, line) {
   }
 }
 
-// Keeps the periods of work in a session. A long break starts a new period.
-function addTime(s, at, taskMs) {
-  if (!(at > s.lastAt)) return;
-  const gap = at - s.lastAt;
-  if (gap <= LONG_BREAK_MS || gap <= taskMs) s.periods.at(-1)[1] = at;
-  else s.periods.push([at, at]); // also the very first line, where lastAt is 0
-  s.lastAt = at;
-}
-
 // Commands and subagents that keep running after Claude's turn.
 const isTaskId = (id) => typeof id === 'string' && /^[a-z0-9]{6,}$/i.test(id);
 function startTask(s, r) {
@@ -183,22 +147,19 @@ function startTask(s, r) {
   s.background.set(id, output ? localPath(output, s.file) : null);
 }
 
-// Returns how long a gap may be and still count as that task's work, or 0 if nothing ended.
+// Returns whether a task ended.
 function endTasks(s, r) {
   const stopped = r.toolUseResult?.task_id;
   if (isTaskId(stopped)) { s.background.delete(stopped); s.finished.add(stopped); }
   const content = r.content ?? r.message?.content;
   const text = Array.isArray(content) ? content.map((b) => b?.text || '').join('\n') : content;
-  if (typeof text !== 'string' || !text.trimStart().startsWith('<task-notification>')) return 0;
-  const result = /<status>(\w+)<\/status>/.exec(text)?.[1];
-  if (!result) return 0; // a progress notice: the task is still going
-  let waitedFor = false;
+  if (typeof text !== 'string' || !text.trimStart().startsWith('<task-notification>')) return false;
+  if (!/<status>\w+<\/status>/.test(text)) return false; // a progress notice: the task is still going
   for (const [, id] of text.matchAll(/<task-id>([^<]+)<\/task-id>/g)) {
-    waitedFor = s.background.delete(id) || waitedFor;
+    s.background.delete(id);
     s.finished.add(id);
   }
-  // A server that was stopped after hours wasn't work, but a test run that ended by itself was.
-  return waitedFor && /^(completed|failed)$/.test(result) ? MAX_TASK_MS : 0;
+  return true;
 }
 
 async function isActive(s, now) {

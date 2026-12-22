@@ -190,45 +190,10 @@ const tests = {
     for (let m = 60; m >= 0; m -= 3) current({ ...reply(`c${m}`, { input_tokens: 1 }, { content: TOOL }), timestamp: ago(m) });
     await sleep(20); old({ type: 'last-prompt', timestamp: undefined }); // the old file changes last
     const s = await t.active(now);
-    assert.equal(s.project, 'today'); assert.equal(Math.round((now - s.startedAt) / 60_000), 120); // an hour last night and one today assert.equal(s.tokens, 21);
+    assert.equal(s.project, 'today'); assert.equal(s.tokens, 21);
     old({ ...PROMPT, timestamp: new Date(now + 1000).toISOString() }); // continuing it for real does bring it back
     const back = await t.active(now + 1000);
-    assert.equal(back.project, 'last-night'); assert.equal(back.startedAt, now - 120 * 60_000); // the timer carries on
-  },
-  'one timer across sessions': async () => {
-    const min = 60_000; const base = Date.now(); let n = 0;
-    const setup = (name) => {
-      const h = home(`all-${name}`); const dir = path.join(h, '.claude/projects/-x');
-      const say = (session, at, row = {}) => {
-        transcript(h, `/a/${session}`, session)({ ...reply(`x${n++}`, { input_tokens: 1 }, { stop_reason: 'end_turn' }), timestamp: new Date(at).toISOString(), ...row });
-        fs.utimesSync(path.join(dir, `${session}.jsonl`), new Date(at), new Date(at));
-      };
-      const work = (session, from, to) => { for (let m = from; m <= to; m += 2) say(session, base + m * min); };
-      const make = () => new Transcripts(new Locations({ chosen: h }));
-      const see = async (t, at) => { const s = await t.active(base + at * min); return s && [s.project, Math.round((base + at * min - s.startedAt) / min)]; };
-      return { h, say, work, make, see };
-    };
-
-    // Blender for two hours, over to clipping, and back. The timer never restarts.
-    let { say, work, make, see } = setup('switch'); let t = make();
-    work('blender', 0, 120); assert.deepEqual(await see(t, 120), ['blender', 120]);
-    work('clipping', 122, 160); assert.deepEqual(await see(t, 160), ['clipping', 160]); // blender's file is 40 minutes old by now
-    assert.deepEqual(await see(make(), 160), ['clipping', 160]); // the same after restarting Claude Desktop
-    work('blender', 162, 170); assert.deepEqual(await see(t, 170), ['blender', 170]);
-    // Side by side counts once, and so does a short break.
-    work('clipping', 170, 200); work('blender', 172, 200); assert.equal((await see(t, 200))[1], 200);
-    work('clipping', 210, 220); assert.equal((await see(t, 220))[1], 220);
-    // A long break isn't counted, but nothing is lost.
-    work('blender', 260, 270); assert.deepEqual(await see(t, 270), ['blender', 230]); assert.deepEqual(await see(make(), 270), ['blender', 230]);
-
-    // A command left running in one session covers the time before the other one starts.
-    ({ say, work, make, see } = setup('covered')); t = make(); work('blender', 0, 10);
-    say('blender', base + 10 * min + 1, { type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] }, toolUseResult: { backgroundTaskId: 'bz4ehrk6q' } });
-    say('blender', base + 10 * min + 2); assert.deepEqual(await see(t, 25), ['blender', 25]);
-    work('clipping', 26, 30); assert.deepEqual(await see(t, 30), ['blender', 30]); // clipping is done, blender is still running
-
-    // The time stays put while nothing happens, so the card isn't sent again for no reason.
-    const at = base + 31 * min; assert.equal((await t.active(at)).startedAt, (await t.active(at + 3000)).startedAt);
+    assert.equal(back.project, 'last-night');
   },
   'with several sessions, the card stays where you are': async () => {
     const { buildCard } = require('../server/card.js');
@@ -249,48 +214,6 @@ const tests = {
     put('blender', { type: 'user', message: { content: '<task-notification>\n<task-id>zzz9zzz9z</task-id>\n<status>completed</status>\n</task-notification>' } }, works()); assert.match(await line(), /in clipping/); // not something you typed
     put('blender', done()); put('clipping', done()); assert.equal(await line(), 'Reviewing in clipping');
   },
-  'the playtime survives sleep, restarts and deleted transcripts': async () => {
-    const { memory } = require('../server/playtime.js');
-    const min = 60_000; const hour = 60 * min; const base = Date.now(); let n = 0;
-    const h = home('intact'); const dir = path.join(h, '.claude/projects/-x'); const saved = memory();
-    const make = () => new Transcripts(new Locations({ chosen: h }), saved);
-    const work = (session, from, to) => {
-      const add = transcript(h, `/a/${session}`, session);
-      for (let at = from; at <= to; at += 5 * min) add({ ...reply(`i${n++}`, { input_tokens: 1 }, { stop_reason: 'end_turn' }), timestamp: new Date(base + at).toISOString() });
-      fs.utimesSync(path.join(dir, `${session}.jsonl`), new Date(base + to), new Date(base + to));
-    };
-    const minutesAt = async (t, at) => { const s = await t.active(base + at); return s && Math.round((base + at - s.startedAt) / min); };
-
-    // Eight hours of work, seven and a half hours of sleep, then answering Claude.
-    let t = make(); assert.equal(await minutesAt(t, 0), null);
-    work('one', 0, 8 * hour); assert.equal(await minutesAt(t, 8 * hour), 480);
-    for (const m of [10, 29, 31, 200, 449]) { assert.equal(await minutesAt(t, 8 * hour + m * min), null); assert.equal(t.playtime.total, 480 * min); } // asleep
-    work('one', 15.5 * hour, 15.5 * hour); assert.equal(await minutesAt(t, 15.5 * hour), 480);
-    work('one', 15.5 * hour + 5 * min, 16.5 * hour); assert.equal(await minutesAt(t, 16.5 * hour), 540);
-    assert.equal(await minutesAt(make(), 16.5 * hour), 540); // restarting changes nothing
-
-    // Days later, with Claude Desktop closed in between and the old transcript cleaned up.
-    await t.active(base + 20 * hour); fs.rmSync(path.join(dir, 'one.jsonl'));
-    work('two', 100 * hour, 102 * hour); work('three', 101 * hour, 102 * hour);
-    t = make(); assert.equal(await minutesAt(t, 102 * hour), 660);
-    assert.equal(t.sessions.size, 2);
-
-    // The first count goes back a day, not through every transcript ever written.
-    const first = new Transcripts(new Locations({ chosen: h })); work('ancient', 40 * hour, 60 * hour);
-    assert.equal(await minutesAt(first, 102 * hour), 120);
-  },
-  'a regular chat shows the playtime, and it can be reset': async () => {
-    const min = 60_000; const now = Date.now(); const h = home('chat-time'); const add = transcript(h, '/a/b'); const d = fakeDiscord(h);
-    for (let m = 555; m >= 60; m -= 5) add({ ...reply(`m${m}`, { input_tokens: 1 }, { stop_reason: 'end_turn' }), timestamp: new Date(now - m * min).toISOString() });
-    let x = extension(h); await until('playtime', () => d.last()?.state === 'Playtime 8h 15m');
-    assert.equal(d.last().timestamps, undefined);
-    await x.quit(); const seen = d.cards.length; x = extension(h); await until('the same after a restart', () => d.cards.slice(seen).some((c) => c?.state === 'Playtime 8h 15m'));
-    add({ ...reply('back', { input_tokens: 1 }, { content: TOOL }) });
-    const card = await until('ticking again', () => d.last()?.timestamps && d.last()); assert.equal(Math.round((Date.now() - card.timestamps.start) / min), 495);
-    await x.tool('presence_reset_timer'); await until('zero', () => Date.now() - d.last().timestamps.start < 5000);
-    const start = d.last().timestamps.start; await sleep(400); assert.equal(d.last().timestamps.start, start); // steady, not sent again and again
-    await x.quit(); await d.stop();
-  },
   'a background command keeps the session on the card': async () => {
     const { buildCard } = require('../server/card.js');
     const min = 60_000; let now = Date.now(); const start = now; let n = 0;
@@ -299,7 +222,7 @@ const tests = {
       const t = new Transcripts(new Locations({ chosen: h })); const stamp = () => ({ timestamp: new Date(now).toISOString() });
       return {
         h, put: (...rows) => { add(...rows.map((r) => ({ ...stamp(), uuid: `u${n++}`, ...r }))); fs.utimesSync(file, new Date(now), new Date(now)); },
-        look: async () => { const s = await t.active(now); return s && { status: s.status, line: buildCard({ session: s, startedAt: 1, config: { showActivity: true, showProject: true } }).details, min: Math.round((now - s.startedAt) / min) }; },
+        look: async () => { const s = await t.active(now); return s && { status: s.status, line: buildCard({ session: s, startedAt: 1, config: { showActivity: true, showProject: true } }).details }; },
       };
     };
     const id = 'bz4ehrk6q';
@@ -309,28 +232,28 @@ const tests = {
     const notice = (status, ids = [id]) => `<task-notification>\n${ids.map((i) => `<task-id>${i}</task-id>`).join('\n')}\n${status ? `<status>${status}</status>\n` : ''}</task-notification>`;
     const running = { status: 'working', line: 'Running a background task in shop' };
 
-    // Claude has replied, the tests are still running. The card and the timer carry on.
+    // Claude has replied, the tests are still running. The card stays with them.
     let s = fresh('tests'); s.put(...launch());
-    assert.deepEqual(await s.look(), { ...running, min: 0 });
-    now += 17 * min; assert.deepEqual(await s.look(), { ...running, min: 17 });
-    s.put({ type: 'queue-operation', operation: 'enqueue', content: notice(null) }); assert.deepEqual(await s.look(), { ...running, min: 17 }); // only a progress notice
+    assert.deepEqual(await s.look(), running);
+    now += 17 * min; assert.deepEqual(await s.look(), running);
+    s.put({ type: 'queue-operation', operation: 'enqueue', content: notice(null) }); assert.deepEqual(await s.look(), running); // only a progress notice
     now += 10 * min;
     s.put({ type: 'queue-operation', operation: 'enqueue', content: notice('completed') }, { type: 'user', isMeta: true, message: { content: notice('completed') } });
     s.put(reply('c', { input_tokens: 1 }, { stop_reason: 'end_turn' }));
-    assert.deepEqual(await s.look(), { status: 'waiting', line: 'Reviewing in shop', min: 27 });
+    assert.deepEqual(await s.look(), { status: 'waiting', line: 'Reviewing in shop' });
     now += 6 * min; assert.equal(await s.look(), null); // done, so the usual 5 minutes apply again
 
     // Past 30 minutes it depends on whether the command still writes output.
     now = start; const out = path.join(home('bg-out'), 'x.output'); fs.writeFileSync(out, '.');
     s = fresh('output'); s.put(...launch(out)); await s.look(); now += 45 * min;
-    fs.utimesSync(out, new Date(now - min), new Date(now - min)); assert.deepEqual(await s.look(), { ...running, min: 45 });
-    s.put({ type: 'user', message: { content: notice('failed') } }, reply('c', { input_tokens: 1 })); assert.equal((await s.look()).min, 45);
+    fs.utimesSync(out, new Date(now - min), new Date(now - min)); assert.deepEqual(await s.look(), running);
+    s.put({ type: 'user', message: { content: notice('failed') } }, reply('c', { input_tokens: 1 })); assert.equal((await s.look()).status, 'thinking');
 
-    // A dev server left on doesn't keep the card busy, and stopping it hours later isn't work.
+    // A dev server left on doesn't keep the card busy.
     now = start; s = fresh('server'); s.put(...launch()); await s.look();
     now += 31 * min; assert.equal(await s.look(), null);
     now += 400 * min; s.put({ ...PROMPT }, { ...RESULT, toolUseResult: { task_id: id } }, reply('d', { input_tokens: 1 }, { stop_reason: 'end_turn' }));
-    assert.deepEqual(await s.look(), { status: 'waiting', line: 'Reviewing in shop', min: 0 });
+    assert.deepEqual(await s.look(), { status: 'waiting', line: 'Reviewing in shop' });
 
     // The notice can be written before the launch, and several tasks can end at once.
     now = start; s = fresh('order'); s.put({ type: 'queue-operation', content: notice('completed') }, ...launch()); assert.equal((await s.look()).status, 'waiting');
@@ -340,7 +263,7 @@ const tests = {
 
     // A command in the foreground that takes a while.
     now = start; s = fresh('slow'); s.put({ ...PROMPT }, reply('a', { input_tokens: 1 }, { content: TOOL })); await s.look();
-    now += 12 * min; assert.deepEqual(await s.look(), { status: 'working', line: 'Running commands in shop', min: 12 });
+    now += 12 * min; assert.deepEqual(await s.look(), { status: 'working', line: 'Running commands in shop' });
     now += 4 * min; assert.equal(await s.look(), null);
   },
   'a long-running command keeps the session active': async () => {
@@ -348,7 +271,7 @@ const tests = {
     const add = transcript(h, '/a/b'); const t = new Transcripts(new Locations({ chosen: h }));
     add({ ...reply('m1', { input_tokens: 1 }, { content: TOOL }), timestamp: ago(12) });
     for (const m of [9, 6, 3, 1]) add({ type: 'progress', data: { type: 'bash_progress' }, timestamp: ago(m) });
-    const s = await t.active(now); assert.equal(s.status, 'working'); assert.equal(Math.round((now - s.startedAt) / 60_000), 12);
+    assert.equal((await t.active(now)).status, 'working');
   },
   'says what Claude is doing, without names': async () => {
     const { buildCard } = require('../server/card.js');
@@ -410,22 +333,6 @@ const tests = {
     add({ ...reply('m4', usage, {}, 'claude-haiku-4-5'), effort: 'low', isSidechain: true }); assert.match(await line(), /Opus 5.6 · max effort/); // a subagent's doesn't count
     add(reply('m5', usage, {}, 'claude-haiku-4-5')); assert.equal(await line(), 'Haiku 4.5 · 2.5k tokens');
     add({ ...reply('m6', usage, {}, 'claude-haiku-4-5'), effort: 'not a level!' }); assert.doesNotMatch(await line(), /effort/);
-  },
-  'long breaks are left out of the timer': async () => {
-    const min = 60_000, now = Date.now();
-    const range = (from, to, step) => { const out = []; for (let a = from; a >= to; a -= step) out.push(a); return out; };
-    const minutesShown = async (name, ages) => {
-      const h = home(`timer-${name}`);
-      transcript(h, '/a/b')(...ages.map((a, i) => ({ ...reply(`m${i}`, { input_tokens: 1 }), timestamp: new Date(now - a * min).toISOString() })));
-      const s = await new Transcripts(new Locations({ chosen: h })).active(now);
-      return Math.round((now - s.startedAt) / min);
-    };
-    const hour = range(60, 0, 3);
-    assert.equal(await minutesShown('steady', hour), 60);
-    assert.equal(await minutesShown('overnight', [...range(600, 561, 3), ...hour]), 99);
-    assert.equal(await minutesShown('sparse', [...range(600, 75, 25), ...hour]), 600);
-    assert.equal(await minutesShown('lunch', [...range(110, 80, 3), ...hour]), 110);
-    assert.equal(await minutesShown('reordered', [...range(60, 3, 3), ...range(600, 560, 3), 0]), 60);
   },
   'the default image links point at files in this repo': () => {
     const { large_image: large, status_icon: icon } = require('../manifest.json').user_config;
@@ -529,12 +436,31 @@ const tests = {
     await a.quit(); await until('second process takes over', () => d.handshakes.length === 2 && d.open === 1 && d.last());
     await b.quit(); await d.stop();
   },
-  'the chat timer starts over after the computer sleeps': async () => {
-    if (process.platform === 'win32') return; // no way to suspend a process there
-    const h = home('sleep'); const d = fakeDiscord(h); const x = extension(h, { PRESENCE_SLEEP_MS: '600' });
-    const before = await until('card', () => d.last()?.timestamps.start);
-    x.kill('SIGSTOP'); await sleep(1000); x.kill('SIGCONT');
-    await until('a later start', () => d.last().timestamps.start >= before + 900);
+  'the timer runs from when Claude Desktop was opened': async () => {
+    const h = home('timer'); const d = fakeDiscord(h); const opened = path.join(h, '.claude-presence/opened.json');
+    const start = () => d.last()?.timestamps?.start; const saved = () => JSON.parse(fs.readFileSync(opened));
+    const before = Date.now(); let x = extension(h); await until('card', start); const first = start();
+    assert.ok(first >= before && first <= Date.now()); assert.equal(d.last().state, undefined);
+
+    // Old work, new work, finishing it and changing sessions all leave the timer alone.
+    const day = 24 * 3600_000; const one = transcript(h, '/a/one', 'one'); const two = transcript(h, '/a/two', 'two');
+    one({ ...reply('old', { input_tokens: 5 }), timestamp: new Date(Date.now() - day).toISOString() }, PROMPT, reply('a', { input_tokens: 5 }, { content: TOOL }));
+    await until('session one', () => d.last()?.details === 'Running commands with Claude'); assert.equal(start(), first);
+    two(PROMPT, reply('b', { input_tokens: 5 }, { stop_reason: 'end_turn' })); one(reply('c', { input_tokens: 5 }, { stop_reason: 'end_turn' }));
+    await until('both done', () => d.last()?.details === 'Reviewing with Claude'); assert.equal(start(), first);
+    for (const f of ['one', 'two']) fs.rmSync(path.join(h, `.claude/projects/-x/${f}.jsonl`));
+    await until('regular chat', () => d.last()?.details === 'Using Claude Desktop'); assert.equal(start(), first); assert.equal(d.last().state, undefined);
+
+    // Claude Desktop restarts the extension while it stays open: the timer is kept.
+    const reopen = async () => { await x.quit(); const seen = d.cards.length; await sleep(50); x = extension(h); await until('card again', () => d.cards.slice(seen).some(Boolean) && start()); return start(); };
+    assert.equal(await reopen(), first);
+    // Claude Desktop was closed and opened again, so it has a different process: back to zero.
+    fs.writeFileSync(opened, JSON.stringify({ ...saved(), app: 999_999, at: Date.now() - 25 * 3600_000 }));
+    const second = await reopen(); assert.ok(Date.now() - second < 5000);
+    // The PC was restarted and the new process happens to get the same number.
+    fs.writeFileSync(opened, JSON.stringify({ ...saved(), at: Date.now() - os.uptime() * 1000 - 60_000 }));
+    assert.ok(Date.now() - (await reopen()) < 5000);
+    fs.writeFileSync(opened, 'not json'); assert.ok(Date.now() - (await reopen()) < 5000);
     await x.quit(); await d.stop();
   },
   'Discord opens late and restarts': async () => {

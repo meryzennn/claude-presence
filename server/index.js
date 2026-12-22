@@ -36,9 +36,8 @@ const RETRY_MS = Number(env('PRESENCE_RETRY_MS')) || 15_000;
 const validId = /^\d{15,22}$/.test(config.clientId || '');
 const idError = 'The Application ID is not valid. It should be numbers only, from the General Information page of the Discord Developer Portal.';
 const discord = new Discord(config.clientId, { log });
-const transcripts = new Transcripts(new Locations({ chosen: config.claudeDir }), store.playtime);
-const SLEEP_MS = Number(env('PRESENCE_SLEEP_MS')) || 10 * 60_000;
-let startedAt = Date.now();
+const transcripts = new Transcripts(new Locations({ chosen: config.claudeDir }));
+const startedAt = store.openedAt(); // the timer: how long Claude Desktop has been open
 
 let shown;            // last card sent on this connection, as JSON; undefined = none yet
 let sentAt = 0;
@@ -74,7 +73,7 @@ async function tick() {
   status = paused ? null : session?.status || 'chat';
   source = session?.source || null;
   if (session && config.showGithub) session.github = await githubUrl(session.folder);
-  const card = paused ? null : buildCard({ session, startedAt, playtime: transcripts.playtime?.total, customText: text, config });
+  const card = paused ? null : buildCard({ session, startedAt, customText: text, config });
   const next = JSON.stringify(card);
   if (next === shown || (shown === undefined && !card)) return;
   if (card && Date.now() - sentAt < GAP_MS) return;           // hiding the card never waits
@@ -84,10 +83,7 @@ async function tick() {
 async function loop() {
   while (!stopping) {
     try { await tick(); } catch (e) { log(e.stack || e.message); }
-    const before = Date.now();
     await new Promise((r) => setTimeout(r, TICK_MS));
-    // A pause this long means the computer slept, so the chat timer starts over.
-    if (Date.now() - before > SLEEP_MS) startedAt = Date.now();
   }
 }
 
@@ -163,13 +159,6 @@ serve({
       inputSchema: { type: 'object', properties: {} },
       annotations: { title: 'Show presence', readOnlyHint: false, destructiveHint: false },
       run: () => { store.setPrefs({ pausedUntil: 0 }); return 'The card is visible again.'; },
-    },
-    {
-      name: 'presence_reset_timer',
-      description: 'Start the playtime on the Discord card over from zero. Use only when the user asks for it. This cannot be undone.',
-      inputSchema: { type: 'object', properties: {} },
-      annotations: { title: 'Reset playtime', readOnlyHint: false, destructiveHint: true },
-      run: () => { store.playtime.save({ total: 0, until: Date.now() }); return 'The playtime starts over from zero.'; },
     },
   ],
 });

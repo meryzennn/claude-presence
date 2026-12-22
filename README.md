@@ -81,7 +81,6 @@ Ask Claude in your own words:
 
 - "Hide my Discord card for an hour"
 - "Show my Discord card again"
-- "Reset my Discord playtime"
 - "Set my Discord card to: fixing the login bug"
 - "Check presence status"
 
@@ -113,7 +112,7 @@ New WSL sessions can take up to a minute to show up. The extension checks only d
 
 **With several sessions open**, the card shows the one you last sent a message in, even while Claude works in the others. Once that session is done, the card moves to one that's still running. When more than one is running, the first line ends with a count such as `(1 of 2)`.
 
-**The timer** is your playtime with Claude Code, added up across all your sessions. It never starts over by itself: switching sessions, restarting Claude Desktop or going to sleep doesn't reset it. Breaks longer than 30 minutes aren't counted, and time spent waiting for a command that's still running is. In a regular chat, where the extension can't tell whether you're active, the card shows the total instead of a running timer, as in `Playtime 8h 15m`. The first time you use it, it counts the last 24 hours. To start from zero, ask Claude to reset your Discord playtime.
+**The timer** works like a game's: it starts when you open Claude Desktop and goes back to zero when you quit it. Switching sessions, taking a break or moving to a regular chat doesn't change it. On most systems, closing the window only hides Claude Desktop in the tray or menu bar, so the timer keeps going until you quit from there.
 
 ## Privacy
 
@@ -121,11 +120,11 @@ New WSL sessions can take up to a minute to show up. The extension checks only d
 - From transcripts, only the model, effort level, kind of tool, number of prompts, token counts, times, status and folder name are used. Your prompts, Claude's replies and your code are never stored or sent.
 - The GitHub button is off by default. When it's on, the project's address is read from `.git/config`, and a private repo's name will be visible in the link.
 - The extension makes no network requests. It talks only to the Discord app on your computer, and Discord loads the image from the link you set.
-- Your playtime total and your hide and custom text choices are saved in `~/.claude-presence`. Delete that folder after uninstalling to remove everything.
+- Your hide and custom text choices, and the time you opened Claude Desktop, are saved in `~/.claude-presence`. Delete that folder after uninstalling to remove everything.
 
 ## Limits
 
-- Extensions can't see the model or content of regular chats, and time in them isn't added to your playtime.
+- Extensions can't see the model or content of regular chats, so that card shows only the timer.
 - Claude Code sessions in a terminal or IDE show up too, but only while Claude Desktop is open.
 - Permission prompts aren't written to the transcript, so the card keeps its last status while one is open.
 - While a background command runs, the card says `Running a background task`. After 30 minutes it stays only if the command is still writing output, so a dev server you left on doesn't keep the card busy.
@@ -156,8 +155,7 @@ npm run pack   # builds dist/claude-presence.mcpb
 | `server/card.js` | What the card says. Start here to change the wording |
 | `server/image.js` | Picks the image for the current status |
 | `server/locate.js` | Finds the `.claude` folders on Windows, WSL, macOS and Linux |
-| `server/transcript.js` | Reads the model, effort, tokens, times and status from transcripts |
-| `server/playtime.js` | Adds up the playtime |
+| `server/transcript.js` | Reads the model, effort, tokens and status from transcripts |
 | `server/github.js` | Finds the project's GitHub page for the button |
 | `server/discord.js` | Talks to Discord over local IPC |
 | `server/mcp.js` | The MCP protocol over stdio |

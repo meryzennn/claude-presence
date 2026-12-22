@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "claude-presence",
   "display_name": "Claude Presence",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Show your Claude Desktop activity on your Discord profile.",
-  "long_description": "A Discord Rich Presence card for Claude Desktop. In regular chats the card shows how long the app has been open. While a Claude Code session is active it shows the model, effort level and token count, read from transcripts on this computer. No telemetry: the card is only sent to the Discord app on the same computer.",
+  "long_description": "A Discord Rich Presence card for Claude Desktop. The card's timer shows how long the app has been open. While a Claude Code session is active it shows the model, effort level and token count, read from transcripts on this computer. No telemetry: the card is only sent to the Discord app on the same computer.",
   "author": { "name": "0x5zen" },
   "icon": "icon.png",
   "server": {
@@ -31,8 +31,7 @@
     { "name": "presence_status", "description": "Check whether the Discord card is connected and what it shows." },
     { "name": "presence_set_text", "description": "Replace the first line of the card with your own text." },
     { "name": "presence_pause", "description": "Hide the card." },
-    { "name": "presence_resume", "description": "Show the card again." },
-    { "name": "presence_reset_timer", "description": "Start the playtime over from zero." }
+    { "name": "presence_resume", "description": "Show the card again." }
   ],
   "user_config": {
     "title": {
