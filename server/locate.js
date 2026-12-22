@@ -36,14 +36,14 @@ class Locations {
       this.wsl = await this.#findWsl(now);
       return [...this.local, ...this.wsl];
     }
-    // Between checks, stay out of WSL unless a session there is on the card.
+    // Between checks, stay out of WSL unless a session there is active.
     // Constant file access could keep an unused distro from shutting down.
     return now < this.watchWslUntil ? [...this.local, ...this.wsl] : this.local;
   }
 
-  // Called when the session on the card comes from `label`.
-  showing(label, now) {
-    this.watchWslUntil = label.startsWith('wsl:') ? now + 2 * WSL_CHECK_MS : 0;
+  // Called with where the active sessions were found.
+  watch(labels, now) {
+    if (labels.some((label) => label.startsWith('wsl:'))) this.watchWslUntil = now + 2 * WSL_CHECK_MS;
   }
 
   async #findWsl(now) {

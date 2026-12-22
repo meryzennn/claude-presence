@@ -69,10 +69,9 @@ function codeCard(session, config) {
   if (session.model) info.push(prettyModel(session.model));
   if (config.showEffort && session.effort) info.push(`${session.effort} effort`);
   if (config.showTokens && session.tokens) info.push(`${prettyNumber(session.tokens)} tokens`);
+  const line = config.showProject && session.project ? `${inProject} ${session.project}` : plain;
   return {
-    details: config.showProject && session.project
-      ? `${inProject} ${session.project}`
-      : plain,
+    details: session.running > 1 ? `${line} (1 of ${session.running})` : line,
     state: info.join(' · '),
     timestamps: { start: session.startedAt },
   };

@@ -22,25 +22,26 @@ class Transcripts {
     this.work = null;          // the timer: { startedAt, endedAt, from }
   }
 
-  // The session with the newest message, or null when none is active.
+  // The session to show, or null when none is active. The card stays with the
+  // session you last sent a message in, so Claude working elsewhere doesn't pull
+  // it away. Once that session is done, it moves to one that's still running.
   // A changed file isn't enough: just reopening an old session also writes to it.
   async active(now = Date.now()) {
     const files = await this.#allFiles(await this.locations.list(now));
     const recent = files.filter((f) => now - f.mtimeMs <= LONG_TASK_MS || this.sessions.get(f.file)?.background.size);
     for (const f of recent) await this.#read(f);
 
-    let best = null;
-    const busy = new Set();
+    const active = [];
     for (const { label, file } of recent) {
       const s = this.sessions.get(file);
-      if (!s || !(await isActive(s, now))) continue;
-      if (status(s, now) === 'working') busy.add(s);
-      if (!best || s.lastAt > best.s.lastAt) best = { label, s };
+      if (s && (await isActive(s, now))) active.push({ label, s, status: status(s, now) });
     }
-    await this.#updateWork(files, busy, now);
-    if (!best) return null;
-    this.locations.showing(best.label, now);
-    return { ...summary(best.s, now), startedAt: this.work.startedAt, source: best.label, folder: { cwd: best.s.cwd, file: best.s.file } };
+    await this.#updateWork(files, new Set(active.filter((a) => a.status === 'working').map((a) => a.s)), now);
+    this.locations.watch(active.map((a) => a.label), now);
+    if (!active.length) return null;
+    const running = active.filter((a) => a.status === 'working' || a.status === 'thinking');
+    const [best] = (running.length ? running : active).sort((a, b) => b.s.promptAt - a.s.promptAt || b.s.lastAt - a.s.lastAt);
+    return { ...summary(best.s, now), startedAt: this.work.startedAt, running: running.length, source: best.label, folder: { cwd: best.s.cwd, file: best.s.file } };
   }
 
   // One timer for all sessions, so moving between them never restarts it.
@@ -111,7 +112,7 @@ function workedTime(sessions, busy, now) {
 const list = (dir) => fs.readdir(dir, { withFileTypes: true }).catch(() => []);
 
 function freshSession(file) {
-  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, periods: [], lastAt: 0, phase: 'thinking', toolAt: 0, tool: null, prompts: new Set(), background: new Map(), finished: new Set() };
+  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, periods: [], lastAt: 0, phase: 'thinking', toolAt: 0, tool: null, prompts: new Set(), promptAt: 0, background: new Map(), finished: new Set() };
 }
 
 // Reads only what was added since the last read.
@@ -140,6 +141,8 @@ function addLine(s, line) {
   // A background task that ended reports back in a notice, in one of two kinds of line.
   const ended = r.isSidechain ? 0 : endTasks(s, r);
   if (r.type === 'queue-operation' || r.isMeta) {
+    // A message you typed while Claude was busy
+    if (r.operation === 'enqueue' && typeof r.content === 'string' && !r.content.trimStart().startsWith('<')) s.promptAt = Date.parse(r.timestamp) || s.promptAt;
     if (ended) addTime(s, Date.parse(r.timestamp), ended);
     return;
   }
@@ -245,7 +248,9 @@ function updatePhase(s, r) {
     s.toolAt = 0; // a new prompt starts a new turn
     s.tool = null;
     // Slash commands and automatic notices are written as <tags>, so they aren't prompts.
-    if (!blocks.some((b) => String(b?.text || '').startsWith('<'))) s.prompts.add(r.uuid || r.timestamp);
+    const tagged = blocks.map((b) => String(b?.text || '')).find((text) => text.startsWith('<'));
+    if (!tagged) s.prompts.add(r.uuid || r.timestamp);
+    if (!tagged || tagged.startsWith('<command-name>')) s.promptAt = Date.parse(r.timestamp) || s.promptAt;
   }
 }
 

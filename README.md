@@ -108,7 +108,9 @@ flowchart LR
 | macOS and Linux | `~/.claude` |
 | Any | `CLAUDE_CONFIG_DIR`, if Claude Desktop can see it |
 
-If you use Claude Code in Windows and WSL at the same time, the card follows whichever was active last. New WSL sessions can take up to a minute to show up. The extension checks only distros that are already running and never starts one.
+New WSL sessions can take up to a minute to show up. The extension checks only distros that are already running and never starts one.
+
+**With several sessions open**, the card shows the one you last sent a message in, even while Claude works in the others. Once that session is done, the card moves to one that's still running. When more than one is running, the first line ends with a count such as `(1 of 2)`.
 
 **The timer** counts time worked across all your sessions, so switching between them doesn't restart it. Breaks longer than 5 minutes aren't counted, and a break longer than 30 minutes starts it over. Time spent waiting for a command that's still running does count. In regular chats it carries on from your last session. If that was more than 30 minutes ago, it counts from when that session ended, when Claude Desktop started or when your computer last woke up, whichever is latest.
 

@@ -170,6 +170,10 @@ const tests = {
     await sleep(20); transcript(win, 'C:\\code\\api')(reply('m2', { input_tokens: 10 }));
     assert.equal((await t.active(now + 10_000)).project, 'api');
 
+    // Both at once: WSL stays in view between checks, so the count doesn't flicker.
+    const both = new Transcripts(make()); const later = now + 200_000;
+    for (const at of [later, later + 3000, later + 6000]) assert.equal((await both.active(at)).running, 2);
+
     // Nothing running, or no WSL at all: only the Windows folder, and wsl.exe isn't touched without WSL.
     running = 'There are no running distributions.'; opened.length = 0;
     assert.equal((await make().list(0)).length, 1); assert.deepEqual(opened, []);
@@ -221,10 +225,29 @@ const tests = {
     ({ say, work, make, see } = setup('covered')); t = make(); work('blender', 0, 10);
     say('blender', base + 10 * min + 1, { type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] }, toolUseResult: { backgroundTaskId: 'bz4ehrk6q' } });
     say('blender', base + 10 * min + 2); assert.deepEqual(await see(t, 25), ['blender', 25]);
-    work('clipping', 26, 30); assert.deepEqual(await see(t, 30), ['clipping', 30]);
+    work('clipping', 26, 30); assert.deepEqual(await see(t, 30), ['blender', 30]); // clipping is done, blender is still running
 
     // The time stays put while nothing happens, so the card isn't sent again for no reason.
     const at = base + 31 * min; assert.equal((await t.active(at)).startedAt, (await t.active(at + 3000)).startedAt);
+  },
+  'with several sessions, the card stays where you are': async () => {
+    const { buildCard } = require('../server/card.js');
+    const h = home('several'); const base = Date.now(); let clock = 0; let n = 0; const t = new Transcripts(new Locations({ chosen: h }));
+    const put = (session, ...rows) => transcript(h, `/a/${session}`, session)(...rows.map((row) => ({ uuid: `q${n++}`, ...row, timestamp: new Date(base + ++clock * 1000).toISOString() })));
+    const works = () => reply(`w${n++}`, { input_tokens: 1 }, { content: TOOL });
+    const done = () => reply(`d${n++}`, { input_tokens: 1 }, { stop_reason: 'end_turn' });
+    const line = async (extra = {}) => { const s = await t.active(base + clock * 1000); return buildCard({ session: s, startedAt: 1, config: { showActivity: true, showProject: true }, ...extra }).details; };
+
+    put('blender', PROMPT, works()); assert.equal(await line(), 'Running commands in blender');
+    put('clipping', PROMPT, works()); assert.equal(await line(), 'Running commands in clipping (1 of 2)');
+    for (let i = 0; i < 5; i++) { put('blender', RESULT, works()); assert.equal(await line(), 'Running commands in clipping (1 of 2)'); } // no jumping
+    assert.equal(await line({ customText: 'Rendering' }), 'Rendering');
+    put('clipping', done()); assert.equal(await line(), 'Running commands in blender'); // your session is done, the other isn't
+    put('clipping', PROMPT); assert.equal(await line(), 'Thinking in clipping (1 of 2)');
+    put('blender', { type: 'queue-operation', operation: 'enqueue', content: 'make it darker' }); assert.match(await line(), /in blender \(1 of 2\)$/); // typed while Claude was busy
+    put('clipping', { type: 'user', message: { content: '<command-name>/effort</command-name>' } }, works()); assert.match(await line(), /in clipping/);
+    put('blender', { type: 'user', message: { content: '<task-notification>\n<task-id>zzz9zzz9z</task-id>\n<status>completed</status>\n</task-notification>' } }, works()); assert.match(await line(), /in clipping/); // not something you typed
+    put('blender', done()); put('clipping', done()); assert.equal(await line(), 'Reviewing in clipping');
   },
   'the timer carries on in a regular chat': async () => {
     const min = 60_000; const now = Date.now();
