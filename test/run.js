@@ -191,6 +191,58 @@ const tests = {
     const back = await t.active(now + 1000);
     assert.equal(back.project, 'last-night'); assert.equal(back.startedAt, now + 1000);
   },
+  'a background command keeps the session on the card': async () => {
+    const { buildCard } = require('../server/card.js');
+    const min = 60_000; let now = Date.now(); const start = now; let n = 0;
+    const fresh = (name) => {
+      const h = home(`bg-${name}`); const add = transcript(h, '/a/shop'); const file = path.join(h, '.claude/projects/-x/session.jsonl');
+      const t = new Transcripts(new Locations({ chosen: h })); const stamp = () => ({ timestamp: new Date(now).toISOString() });
+      return {
+        h, put: (...rows) => { add(...rows.map((r) => ({ ...stamp(), uuid: `u${n++}`, ...r }))); fs.utimesSync(file, new Date(now), new Date(now)); },
+        look: async () => { const s = await t.active(now); return s && { status: s.status, line: buildCard({ session: s, startedAt: 1, config: { showActivity: true, showProject: true } }).details, min: Math.round((now - s.startedAt) / min) }; },
+      };
+    };
+    const id = 'bz4ehrk6q';
+    const launch = (output = '/nowhere/x.output') => [{ ...PROMPT }, reply('a', { input_tokens: 1 }, { content: TOOL }),
+      { ...RESULT, message: { role: 'user', content: [{ type: 'tool_result', content: `Command running in background with ID: ${id}. Output is being written to: ${output}` }] }, toolUseResult: { stdout: '', backgroundTaskId: id } },
+      reply('b', { input_tokens: 1 }, { stop_reason: 'end_turn' })];
+    const notice = (status, ids = [id]) => `<task-notification>\n${ids.map((i) => `<task-id>${i}</task-id>`).join('\n')}\n${status ? `<status>${status}</status>\n` : ''}</task-notification>`;
+    const running = { status: 'working', line: 'Running a background task in shop' };
+
+    // Claude has replied, the tests are still running. The card and the timer carry on.
+    let s = fresh('tests'); s.put(...launch());
+    assert.deepEqual(await s.look(), { ...running, min: 0 });
+    now += 17 * min; assert.deepEqual(await s.look(), { ...running, min: 17 });
+    s.put({ type: 'queue-operation', operation: 'enqueue', content: notice(null) }); assert.deepEqual(await s.look(), { ...running, min: 17 }); // only a progress notice
+    now += 10 * min;
+    s.put({ type: 'queue-operation', operation: 'enqueue', content: notice('completed') }, { type: 'user', isMeta: true, message: { content: notice('completed') } });
+    s.put(reply('c', { input_tokens: 1 }, { stop_reason: 'end_turn' }));
+    assert.deepEqual(await s.look(), { status: 'waiting', line: 'Reviewing in shop', min: 27 });
+    now += 6 * min; assert.equal(await s.look(), null); // done, so the usual 5 minutes apply again
+
+    // Past 30 minutes it depends on whether the command still writes output.
+    now = start; const out = path.join(home('bg-out'), 'x.output'); fs.writeFileSync(out, '.');
+    s = fresh('output'); s.put(...launch(out)); await s.look(); now += 45 * min;
+    fs.utimesSync(out, new Date(now - min), new Date(now - min)); assert.deepEqual(await s.look(), { ...running, min: 45 });
+    s.put({ type: 'user', message: { content: notice('failed') } }, reply('c', { input_tokens: 1 })); assert.equal((await s.look()).min, 45);
+
+    // A dev server left on doesn't keep the card busy, and stopping it hours later isn't work.
+    now = start; s = fresh('server'); s.put(...launch()); await s.look();
+    now += 31 * min; assert.equal(await s.look(), null);
+    now += 400 * min; s.put({ ...PROMPT }, { ...RESULT, toolUseResult: { task_id: id } }, reply('d', { input_tokens: 1 }, { stop_reason: 'end_turn' }));
+    assert.deepEqual(await s.look(), { status: 'waiting', line: 'Reviewing in shop', min: 0 });
+
+    // The notice can be written before the launch, and several tasks can end at once.
+    now = start; s = fresh('order'); s.put({ type: 'queue-operation', content: notice('completed') }, ...launch()); assert.equal((await s.look()).status, 'waiting');
+    s = fresh('many'); s.put(...launch(), { ...RESULT, toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1b2c3d4e' } }, { ...RESULT, toolUseResult: { success: true, taskId: '1' } }, reply('e', { input_tokens: 1 }, { stop_reason: 'end_turn' }));
+    assert.equal((await s.look()).status, 'working');
+    s.put({ type: 'queue-operation', content: notice('stopped', [id, 'a1b2c3d4e']) }); assert.equal((await s.look()).status, 'waiting');
+
+    // A command in the foreground that takes a while.
+    now = start; s = fresh('slow'); s.put({ ...PROMPT }, reply('a', { input_tokens: 1 }, { content: TOOL })); await s.look();
+    now += 12 * min; assert.deepEqual(await s.look(), { status: 'working', line: 'Running commands in shop', min: 12 });
+    now += 4 * min; assert.equal(await s.look(), null);
+  },
   'a long-running command keeps the session active': async () => {
     const h = home('long'); const now = Date.now(); const ago = (m) => new Date(now - m * 60_000).toISOString();
     const add = transcript(h, '/a/b'); const t = new Transcripts(new Locations({ chosen: h }));

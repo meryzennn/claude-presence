@@ -36,7 +36,7 @@ If double-clicking doesn't work, open the Extensions page in Claude Desktop's se
 | Thinking | Claude Code is thinking or writing | Thinking with Claude | `thinking.gif` |
 | Waiting | Claude Code has replied and it's your turn | Reviewing with Claude | `waiting.gif` |
 | Idle | Nothing for 2 minutes after a reply | Taking a break | `idle.gif` |
-| Chat | No Claude Code activity for 5 minutes | Using Claude Desktop | `chat.gif` |
+| Chat | Nothing from Claude Code for 5 minutes, and nothing still running | Using Claude Desktop | `chat.gif` |
 
 During a Claude Code session, the second line shows the model, effort level and token count, for example `Opus 5.6 · high effort · 42k tokens`. Models without effort levels leave that part out.
 
@@ -110,7 +110,7 @@ flowchart LR
 
 If you use Claude Code in Windows and WSL at the same time, the card follows whichever was active last. New WSL sessions can take up to a minute to show up. The extension checks only distros that are already running and never starts one.
 
-**The timer** counts time worked in a session. Breaks longer than 5 minutes aren't counted, and a break longer than 30 minutes starts it over. In regular chats it counts from when Claude Desktop started, or from when your computer last woke up.
+**The timer** counts time worked in a session. Breaks longer than 5 minutes aren't counted, and a break longer than 30 minutes starts it over. Time spent waiting for a command that's still running does count. In regular chats it counts from when Claude Desktop started, or from when your computer last woke up.
 
 ## Privacy
 
@@ -125,6 +125,7 @@ If you use Claude Code in Windows and WSL at the same time, the card follows whi
 - Extensions can't see the model or content of regular chats, so that card shows only a timer. The timer keeps running while Claude Desktop is minimized to the tray.
 - Claude Code sessions in a terminal or IDE show up too, but only while Claude Desktop is open.
 - Permission prompts aren't written to the transcript, so the card keeps its last status while one is open.
+- While a background command runs, the card says `Running a background task`. After 30 minutes it stays only if the command is still writing output, so a dev server you left on doesn't keep the card busy.
 
 ## Troubleshooting
 

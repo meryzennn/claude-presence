@@ -25,6 +25,7 @@ const ACTIVITY_LINES = {
   search: ['Searching files in', 'Searching files with Claude'],
   run: ['Running commands in', 'Running commands with Claude'],
   web: ['Browsing the web for', 'Browsing the web with Claude'],
+  background: ['Running a background task in', 'Running a background task'],
   agent: ['Running subagents in', 'Running subagents with Claude'],
 };
 
