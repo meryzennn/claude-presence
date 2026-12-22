@@ -36,6 +36,20 @@ If double-clicking doesn't work, open the Extensions page in Claude Desktop's se
 
 During a Claude Code session, the second line shows the model, effort level and token count, for example `Opus 5.6 · high effort · 42k tokens`. Models without effort levels leave that part out.
 
+### What the token count means
+
+`3.2M tokens` means the active Claude Code session has used about 3.2 million tokens so far (`k` is thousand, `M` is million). A token is a small piece of text, often part of a word. The count starts from zero in a new session.
+
+| Counted | What it is |
+|---|---|
+| Input | Your messages, plus the files and command results Claude reads |
+| Output | The replies and code Claude writes |
+| Cache writes | Context saved so it doesn't have to be fully processed again |
+
+Millions are normal. Most of it is usually files, command results and conversation history, not what you typed. After a long break the saved context expires, so it's saved and counted again.
+
+It is **not** your all-time usage, your remaining plan limit or a cost. For your plan limits, run `/usage` in Claude Code. Cache reads and subagents that keep their own transcript aren't included, so other tools may show a different number.
+
 ## Settings
 
 | Setting | Default | What it does |
@@ -88,8 +102,6 @@ flowchart LR
 If you use Claude Code in Windows and WSL at the same time, the card follows whichever was active last. New WSL sessions can take up to a minute to show up. The extension checks only distros that are already running and never starts one.
 
 **The timer** counts time worked in a session. Breaks longer than 5 minutes aren't counted, and a break longer than 30 minutes starts it over. In regular chats it counts from when Claude Desktop started, or from when your computer last woke up.
-
-**Tokens** are input, output and cache writes. Cache reads aren't counted.
 
 ## Privacy
 
