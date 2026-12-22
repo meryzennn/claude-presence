@@ -19,28 +19,54 @@ class Transcripts {
   constructor(locations) {
     this.locations = locations;
     this.sessions = new Map(); // file -> what we've read of it so far
+    this.work = null;          // the timer: { startedAt, endedAt, from }
   }
 
   // The session with the newest message, or null when none is active.
   // A changed file isn't enough: just reopening an old session also writes to it.
   async active(now = Date.now()) {
-    const files = await this.#changedFiles(await this.locations.list(now), now);
-    const open = new Map();
+    const files = await this.#allFiles(await this.locations.list(now));
+    const recent = files.filter((f) => now - f.mtimeMs <= LONG_TASK_MS || this.sessions.get(f.file)?.background.size);
+    for (const f of recent) await this.#read(f);
+
     let best = null;
-    for (const { label, file, size } of files) {
-      let s = this.sessions.get(file);
-      if (!s || size < s.offset) s = freshSession(file);
-      try { await readNew(s); } catch { continue; } // deleted in the meantime
-      open.set(file, s);
-      if ((!best || s.lastAt > best.s.lastAt) && (await isActive(s, now))) best = { label, s };
+    const busy = new Set();
+    for (const { label, file } of recent) {
+      const s = this.sessions.get(file);
+      if (!s || !(await isActive(s, now))) continue;
+      if (status(s, now) === 'working') busy.add(s);
+      if (!best || s.lastAt > best.s.lastAt) best = { label, s };
     }
-    this.sessions = open;
+    await this.#updateWork(files, busy, now);
     if (!best) return null;
     this.locations.showing(best.label, now);
-    return { ...summary(best.s, now), source: best.label, folder: { cwd: best.s.cwd, file: best.s.file } };
+    return { ...summary(best.s, now), startedAt: this.work.startedAt, source: best.label, folder: { cwd: best.s.cwd, file: best.s.file } };
   }
 
-  async #changedFiles(places, now) {
+  // One timer for all sessions, so moving between them never restarts it.
+  // Older files are read only as far back as the current stretch of work goes.
+  async #updateWork(files, busy, now) {
+    let work = workedTime([...this.sessions.values()], busy, now);
+    while (work) {
+      const older = files.filter((f) => !this.sessions.has(f.file) && f.mtimeMs >= work.from - NEW_STRETCH_MS);
+      if (!older.length) break;
+      for (const f of older) await this.#read(f);
+      work = workedTime([...this.sessions.values()], busy, now);
+    }
+    if (!work) return;
+    this.work = work;
+    const kept = new Set(files.filter((f) => f.mtimeMs >= work.from - NEW_STRETCH_MS || now - f.mtimeMs <= LONG_TASK_MS).map((f) => f.file));
+    for (const [file, s] of this.sessions) if (!kept.has(file) && !s.background.size) this.sessions.delete(file);
+  }
+
+  async #read({ file, size }) {
+    let s = this.sessions.get(file);
+    if (!s || size < s.offset) s = freshSession(file);
+    this.sessions.set(file, s);
+    if (size > s.offset) await readNew(s).catch(() => this.sessions.delete(file)); // deleted in the meantime
+  }
+
+  async #allFiles(places) {
     const files = [];
     for (const { label, dir: claudeDir } of places) {
       const root = path.join(claudeDir, 'projects');
@@ -52,7 +78,7 @@ class Transcripts {
           const file = path.join(folder, f.name);
           try {
             const st = await fs.stat(file);
-            if (now - st.mtimeMs <= LONG_TASK_MS || this.sessions.get(file)?.background.size) files.push({ label, file, size: st.size });
+            files.push({ label, file, size: st.size, mtimeMs: st.mtimeMs });
           } catch { /* deleted in the meantime */ }
         }
       }
@@ -61,10 +87,31 @@ class Transcripts {
   }
 }
 
+// Adds up the latest stretch of work across sessions, going back until a long
+// break. Sessions that ran side by side count once.
+function workedTime(sessions, busy, now) {
+  const periods = [];
+  for (const s of sessions) {
+    s.periods.forEach(([start, end], i) => periods.push([start, busy.has(s) && i === s.periods.length - 1 ? Math.max(end, now) : end]));
+  }
+  if (!periods.length) return null;
+  periods.sort((a, b) => b[1] - a[1]);
+  const endedAt = periods[0][1];
+  let from = endedAt;
+  let total = 0;
+  for (const [start, end] of periods) {
+    const gap = from - end;
+    if (gap > NEW_STRETCH_MS) break;
+    if (gap > 0 && gap <= BREAK_MS) total += gap;
+    if (start < from) { total += Math.min(end, from) - start; from = start; }
+  }
+  return { startedAt: endedAt - total, endedAt, from };
+}
+
 const list = (dir) => fs.readdir(dir, { withFileTypes: true }).catch(() => []);
 
 function freshSession(file) {
-  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, activeMs: 0, lastAt: 0, phase: 'thinking', toolAt: 0, tool: null, prompts: new Set(), background: new Map(), finished: new Set() };
+  return { file, offset: 0, rest: Buffer.alloc(0), usage: new Map(), model: null, effort: null, cwd: null, periods: [], lastAt: 0, phase: 'thinking', toolAt: 0, tool: null, prompts: new Set(), background: new Map(), finished: new Set() };
 }
 
 // Reads only what was added since the last read.
@@ -124,13 +171,13 @@ function addLine(s, line) {
   }
 }
 
-// Adds the time since the last line to the timer, unless it was a break.
+// Keeps the periods of work in a session. A break starts a new period.
 function addTime(s, at, taskMs) {
   if (!(at > s.lastAt)) return;
   const gap = at - s.lastAt;
   const busy = s.phase === 'working' || s.background.size > 0;
-  if (gap <= BREAK_MS || (busy && gap <= LONG_TASK_MS) || gap <= taskMs) s.activeMs += gap;
-  else if (gap > NEW_STRETCH_MS) s.activeMs = 0; // also the very first line, where lastAt is 0
+  if (gap <= BREAK_MS || (busy && gap <= LONG_TASK_MS) || gap <= taskMs) s.periods.at(-1)[1] = at;
+  else s.periods.push([at, at]); // also the very first line, where lastAt is 0
   s.lastAt = at;
 }
 
@@ -227,7 +274,7 @@ function effortLevel({ effort }) {
 function summary(s, now) {
   let tokens = 0;
   for (const n of s.usage.values()) tokens += n;
-  return { model: s.model, effort: s.effort, tokens, project: projectName(s.cwd), startedAt: s.lastAt - s.activeMs, status: status(s, now), activity: s.phase === 'waiting' && s.background.size ? 'background' : activity(s.tool), prompts: s.prompts.size };
+  return { model: s.model, effort: s.effort, tokens, project: projectName(s.cwd), status: status(s, now), activity: s.phase === 'waiting' && s.background.size ? 'background' : activity(s.tool), prompts: s.prompts.size };
 }
 
 // The Code tab can work in <repo>/.claude/worktrees/<random name>; use the repo's name.
@@ -238,4 +285,4 @@ function projectName(cwd) {
   return (i > 0 ? parts[i - 1] : parts.at(-1)) || null;
 }
 
-module.exports = { Transcripts, projectName };
+module.exports = { Transcripts, projectName, NEW_STRETCH_MS };

@@ -38,7 +38,7 @@ If double-clicking doesn't work, open the Extensions page in Claude Desktop's se
 | Idle | Nothing for 2 minutes after a reply | Taking a break | `idle.gif` |
 | Chat | Nothing from Claude Code for 5 minutes, and nothing still running | Using Claude Desktop | `chat.gif` |
 
-During a Claude Code session, the second line shows the model, effort level and token count, for example `Opus 5.6 · high effort · 42k tokens`. Models without effort levels leave that part out.
+During a Claude Code session, the second line shows the model, effort level and token count, for example `Opus 5.6 · high effort · 42k tokens`. Models without effort levels leave that part out. A new effort level shows once Claude starts using it, which is from your next message.
 
 Hover over the images for more: the big one shows the session's prompts and tokens, and the small icon shows the status.
 
@@ -95,9 +95,9 @@ flowchart LR
 ```
 
 1. **Claude Desktop starts the extension** as a local MCP server and stops it when the app quits. That's why there's no service to manage.
-2. **Every 5 seconds it looks for an active Claude Code session.** Claude Code writes each session to a transcript file on your computer. The extension reads only the lines added since the last check.
+2. **Every 3 seconds it looks for an active Claude Code session.** Claude Code writes each session to a transcript file on your computer. The extension reads only the lines added since the last check.
 3. **It works out the status from the last line:** a tool call means working, a finished reply means waiting, and anything else means thinking.
-4. **It sends the card to Discord** over the local connection the Discord app provides. It updates at most once every 15 seconds, because Discord limits how often a card can change.
+4. **It sends the card to Discord** over the local connection the Discord app provides. It updates at most once every 5 seconds, because Discord limits how often a card can change.
 
 **Finding your sessions** is automatic:
 
@@ -110,7 +110,7 @@ flowchart LR
 
 If you use Claude Code in Windows and WSL at the same time, the card follows whichever was active last. New WSL sessions can take up to a minute to show up. The extension checks only distros that are already running and never starts one.
 
-**The timer** counts time worked in a session. Breaks longer than 5 minutes aren't counted, and a break longer than 30 minutes starts it over. Time spent waiting for a command that's still running does count. In regular chats it counts from when Claude Desktop started, or from when your computer last woke up.
+**The timer** counts time worked across all your sessions, so switching between them doesn't restart it. Breaks longer than 5 minutes aren't counted, and a break longer than 30 minutes starts it over. Time spent waiting for a command that's still running does count. In regular chats it carries on from your last session. If that was more than 30 minutes ago, it counts from when that session ended, when Claude Desktop started or when your computer last woke up, whichever is latest.
 
 ## Privacy
 

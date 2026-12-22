@@ -189,7 +189,53 @@ const tests = {
     assert.equal(s.project, 'today'); assert.equal(Math.round((now - s.startedAt) / 60_000), 60); assert.equal(s.tokens, 21);
     old({ ...PROMPT, timestamp: new Date(now + 1000).toISOString() }); // continuing it for real does bring it back
     const back = await t.active(now + 1000);
-    assert.equal(back.project, 'last-night'); assert.equal(back.startedAt, now + 1000);
+    assert.equal(back.project, 'last-night'); assert.equal(back.startedAt, now - 60 * 60_000); // the timer carries on
+  },
+  'one timer across sessions': async () => {
+    const min = 60_000; const base = Date.now(); let n = 0;
+    const setup = (name) => {
+      const h = home(`all-${name}`); const dir = path.join(h, '.claude/projects/-x');
+      const say = (session, at, row = {}) => {
+        transcript(h, `/a/${session}`, session)({ ...reply(`x${n++}`, { input_tokens: 1 }, { stop_reason: 'end_turn' }), timestamp: new Date(at).toISOString(), ...row });
+        fs.utimesSync(path.join(dir, `${session}.jsonl`), new Date(at), new Date(at));
+      };
+      const work = (session, from, to) => { for (let m = from; m <= to; m += 2) say(session, base + m * min); };
+      const make = () => new Transcripts(new Locations({ chosen: h }));
+      const see = async (t, at) => { const s = await t.active(base + at * min); return s && [s.project, Math.round((base + at * min - s.startedAt) / min)]; };
+      return { h, say, work, make, see };
+    };
+
+    // Blender for two hours, over to clipping, and back. The timer never restarts.
+    let { say, work, make, see } = setup('switch'); let t = make();
+    work('blender', 0, 120); assert.deepEqual(await see(t, 120), ['blender', 120]);
+    work('clipping', 122, 160); assert.deepEqual(await see(t, 160), ['clipping', 160]); // blender's file is 40 minutes old by now
+    assert.deepEqual(await see(make(), 160), ['clipping', 160]); // the same after restarting Claude Desktop
+    work('blender', 162, 170); assert.deepEqual(await see(t, 170), ['blender', 170]);
+    // Side by side counts once, and so does a short break.
+    work('clipping', 170, 200); work('blender', 172, 200); assert.equal((await see(t, 200))[1], 200);
+    work('clipping', 210, 220); assert.equal((await see(t, 220))[1], 210); // 10 minutes away
+    // A long break starts it over.
+    work('blender', 260, 270); assert.deepEqual(await see(t, 270), ['blender', 10]); assert.deepEqual(await see(make(), 270), ['blender', 10]);
+
+    // A command left running in one session covers the time before the other one starts.
+    ({ say, work, make, see } = setup('covered')); t = make(); work('blender', 0, 10);
+    say('blender', base + 10 * min + 1, { type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] }, toolUseResult: { backgroundTaskId: 'bz4ehrk6q' } });
+    say('blender', base + 10 * min + 2); assert.deepEqual(await see(t, 25), ['blender', 25]);
+    work('clipping', 26, 30); assert.deepEqual(await see(t, 30), ['clipping', 30]);
+
+    // The time stays put while nothing happens, so the card isn't sent again for no reason.
+    const at = base + 31 * min; assert.equal((await t.active(at)).startedAt, (await t.active(at + 3000)).startedAt);
+  },
+  'the timer carries on in a regular chat': async () => {
+    const min = 60_000; const now = Date.now();
+    const chatMinutes = async (name, ended) => {
+      const h = home(`carry-${name}`); const add = transcript(h, '/a/b'); const d = fakeDiscord(h);
+      for (let m = ended + 60; m >= ended; m -= 3) add({ ...reply(`m${m}`, { input_tokens: 1 }, { stop_reason: 'end_turn' }), timestamp: new Date(now - m * min).toISOString() });
+      const x = extension(h); await until('chat card', () => d.last()?.details === 'Using Claude Desktop');
+      const shown = Math.max(0, Math.round((now - d.last().timestamps.start) / min)); await x.quit(); await d.stop(); return shown;
+    };
+    assert.equal(await chatMinutes('recent', 10), 70);
+    assert.equal(await chatMinutes('earlier', 45), 0);
   },
   'a background command keeps the session on the card': async () => {
     const { buildCard } = require('../server/card.js');

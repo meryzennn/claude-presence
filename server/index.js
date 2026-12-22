@@ -2,7 +2,7 @@
 const { version } = require('../package.json');
 const { Discord } = require('./discord.js');
 const { Locations } = require('./locate.js');
-const { Transcripts } = require('./transcript.js');
+const { Transcripts, NEW_STRETCH_MS } = require('./transcript.js');
 const { buildCard } = require('./card.js');
 const { githubUrl } = require('./github.js');
 const { serve } = require('./mcp.js');
@@ -29,8 +29,8 @@ const config = {
   claudeDir: env('PRESENCE_CLAUDE_DIR'), // null = find it
 };
 
-const TICK_MS = Number(env('PRESENCE_TICK_MS')) || 5_000;
-const GAP_MS = Number(env('PRESENCE_GAP_MS')) || 15_000;     // Discord limits how often a card can change
+const TICK_MS = Number(env('PRESENCE_TICK_MS')) || 3_000;
+const GAP_MS = Number(env('PRESENCE_GAP_MS')) || 5_000;      // Discord allows about 5 changes in 20 seconds
 const RETRY_MS = Number(env('PRESENCE_RETRY_MS')) || 15_000;
 
 const validId = /^\d{15,22}$/.test(config.clientId || '');
@@ -74,11 +74,19 @@ async function tick() {
   status = paused ? null : session?.status || 'chat';
   source = session?.source || null;
   if (session && config.showGithub) session.github = await githubUrl(session.folder);
-  const card = paused ? null : buildCard({ session, startedAt, customText: text, config });
+  const card = paused ? null : buildCard({ session, startedAt: chatStart(), customText: text, config });
   const next = JSON.stringify(card);
   if (next === shown || (shown === undefined && !card)) return;
   if (card && Date.now() - sentAt < GAP_MS) return;           // hiding the card never waits
   if (discord.setActivity(card)) { shown = next; sentAt = Date.now(); }
+}
+
+// In a regular chat the timer carries on from your last session, unless that
+// was a long break ago.
+function chatStart(now = Date.now()) {
+  const { work } = transcripts;
+  if (!work) return startedAt;
+  return now - work.endedAt <= NEW_STRETCH_MS ? Math.min(work.startedAt, startedAt) : Math.max(work.endedAt, startedAt);
 }
 
 async function loop() {
