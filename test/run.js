@@ -286,7 +286,7 @@ const tests = {
     use('Read'); add(RESULT); assert.equal((await card()).details, 'Reading files in shop'); // between tool calls
     assert.equal((await card({ showProject: false })).details, 'Reading files with Claude');
     assert.equal((await card({ showActivity: false })).details, 'Coding in shop');
-    assert.deepEqual((await card()).assets, { large_image: 'big', large_text: 'This session: 2 prompts · 9k tokens', small_image: 'https://x.dev/icons/working.png', small_text: 'Working' });
+    assert.deepEqual((await card()).assets, { large_image: 'big', large_text: 'This session: 2 prompts · 9k tokens', small_image: 'https://x.dev/icons/working.gif', small_text: 'Working' });
     assert.equal((await card({ showTokens: false })).assets.large_text, 'This session: 2 prompts');
     assert.deepEqual(Object.keys((await card({ statusIcon: null })).assets), ['large_image', 'large_text']);
     assert.equal((await card({ largeImage: null })).assets, undefined); // Discord needs a big image to pin the small one to
@@ -381,7 +381,7 @@ const tests = {
     const { large_image: large, status_icon: icon } = require('../manifest.json').user_config;
     const base = 'https://raw.githubusercontent.com/meryzennn/claude-presence/main/';
     for (const status of ['chat', 'thinking', 'working', 'waiting', 'idle']) {
-      for (const link of [imageFor(status, large.default), imageFor(status, icon.default, 'png')]) {
+      for (const link of [imageFor(status, large.default), imageFor(status, icon.default)]) {
         assert.ok(link.startsWith(base), link);
         const file = path.join(__dirname, '..', link.slice(base.length));
         if (fs.existsSync(path.dirname(file))) assert.ok(fs.existsSync(file), file);

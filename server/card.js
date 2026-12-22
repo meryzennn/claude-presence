@@ -48,7 +48,7 @@ function buildCard({ session, startedAt, customText, config }) {
   const image = imageFor(status, config.largeImage);
   if (image) {
     card.assets = { large_image: image, large_text: fit(session ? sessionTotals(session, config) : config.title) };
-    const icon = imageFor(status, config.statusIcon, 'png');
+    const icon = imageFor(status, config.statusIcon);
     if (icon) Object.assign(card.assets, { small_image: icon, small_text: STATUS_LABELS[status] });
     if (!card.assets.large_text) delete card.assets.large_text;
   }
