@@ -61,7 +61,7 @@ It is **not** your all-time usage, your remaining plan limit or a cost. For your
 | Setting | Default | What it does |
 |---|---|---|
 | Card title | `Claude Desktop` | The top line of the card |
-| Card image | this repo's `assets` folder | A link to one image, or to a folder with one GIF per status |
+| Card image | this repo's `clawd-assets` folder | A link to one image, or to a folder with one GIF per status |
 | Status icon | this repo's `status-icons` folder | The small icon in the corner. Clear it to hide the icon |
 | Show project name | off | Shows your project's folder name, as in `Coding in my-app` |
 | Show what Claude is doing | on | Says `Editing files`, `Running commands` and so on. File names and commands are never shown |
@@ -73,7 +73,7 @@ It is **not** your all-time usage, your remaining plan limit or a cost. For your
 
 ### Use your own images
 
-The animated terminal is on by default. To use your own art, put `chat.gif`, `thinking.gif`, `working.gif`, `waiting.gif` and `idle.gif` in any public https folder and paste that link into **Card image**. For one image in every status, paste a link to that image. Images uploaded to the Discord Developer Portal can't be animated, which is why the card uses links.
+Animated images are on by default. To use your own art, put `chat.gif`, `thinking.gif`, `working.gif`, `waiting.gif` and `idle.gif` in any public https folder and paste that link into **Card image**. For one image in every status, paste a link to that image. Images uploaded to the Discord Developer Portal can't be animated, which is why the card uses links.
 
 ## Control it from chat
 
@@ -158,7 +158,6 @@ npm run pack   # builds dist/claude-presence.mcpb
 | `server/mcp.js` | The MCP protocol over stdio |
 | `server/store.js` | Shared state, so only one copy controls the card |
 | `server/index.js` | Settings, main loop and tools |
-| `assets/make_gifs.py` | Draws the animations and icon (`pip install numpy pillow`) |
 
 Publishing a fork? Create an application in the [Discord Developer Portal](https://discord.com/developers/applications) and put its ID in `manifest.json`. Change the default `large_image` link there too, so your fork uses its own images.
 
